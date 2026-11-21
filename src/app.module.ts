@@ -98,6 +98,8 @@ import { TransactionSequence } from "./entities/TransactionSequence";
 import { CacheInvalidationModule } from "./modules/cache/cache.module";
 import { PessimisticLockModule } from "./common/pessimistic-lock/pessimistic-lock.module";
 import { RedisLockModule } from "./common/redis-lock/redis-lock.module";
+import { ThrottlerStorageRedisModule } from "./common/throttler-storage/throttler-storage-redis.module";
+import { ThrottlerStorageRedisService } from "./common/throttler-storage/throttler-storage-redis.service";
 import { ProfitcenterModule } from "./modules/profitcenters/profitcenter.module";
 import { Profitcenter } from "./entities/Profitcenter";
 import { SupplierModule } from "./modules/suppliers/supplier.module";
@@ -150,13 +152,20 @@ import { SignatoryDetailModule } from "./modules/signatory-details/signatory-det
       load: [configuration],
     }),
 
-    // Rate limiting
-    ThrottlerModule.forRoot([
-      {
-        ttl: 60000,
-        limit: 1500,
-      },
-    ]),
+    // Rate limiting (Synchronized across all PM2 instances via Redis)
+    ThrottlerModule.forRootAsync({
+      imports: [ThrottlerStorageRedisModule],
+      inject: [ThrottlerStorageRedisService],
+      useFactory: (storage: ThrottlerStorageRedisService) => ({
+        throttlers: [
+          {
+            ttl: 60000,
+            limit: 1500,
+          },
+        ],
+        storage,
+      }),
+    }),
 
     // Database
     DatabaseModule,
@@ -238,7 +247,7 @@ import { SignatoryDetailModule } from "./modules/signatory-details/signatory-det
     BrandGroupModule,
     StaffWarehousesModule,
     CacheInvalidationModule,
-PessimisticLockModule,
+    PessimisticLockModule,
     RedisLockModule,
     ProfitcenterModule,
     SupplierModule,
