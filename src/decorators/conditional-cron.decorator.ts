@@ -7,6 +7,14 @@ export function ConditionalCron(
   defaultValue: boolean = false,
 ) {
   return (target: any, propertyKey: string, descriptor: PropertyDescriptor) => {
+    // Master switch: If running on API cluster instance where crons are disabled
+    if (process.env.ENABLE_ALL_CRONS === "false") {
+      logger.info(
+        `Cron ${propertyKey} is disabled on API instance (ENABLE_ALL_CRONS=false)`,
+      );
+      return descriptor;
+    }
+
     // Check if env var exists, if not use defaultValue
     const envValue = process.env[envVar];
     const isEnabled =

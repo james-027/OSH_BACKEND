@@ -139,7 +139,9 @@ import { SignatoryDetailModule } from "./modules/signatory-details/signatory-det
 @Module({
   imports: [
     EventEmitterModule.forRoot(),
-    ScheduleModule.forRoot(),
+    ...(process.env.ENABLE_ALL_CRONS === "false"
+      ? []
+      : [ScheduleModule.forRoot()]),
     // Configuration
     ConfigModule.forRoot({
       isGlobal: true,
