@@ -8,6 +8,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { Repository, DataSource, In, Not, EntityManager, Raw } from "typeorm";
 import { UsersService } from "../../users/services/users.service";
 import { UserAuditTrailCreateService } from "../../users/services/user-audit-trail-create.service";
+import { RedisLockService } from "src/common/redis-lock/redis-lock.service";
 
 import { ScheduleDetail } from "src/entities/ScheduleDetails";
 import { ScheduleHeader } from "src/entities/ScheduleHeader";
@@ -100,6 +101,7 @@ export class StaffSchedulingService {
     private readonly signatoryDetailService: SignatoryDetailService,
     private readonly dataSource: DataSource,
     private readonly httpService: HttpService,
+    private readonly redisLockService: RedisLockService,
   ) {}
 
   private readonly module_name = "STAFF SCHEDULING";
@@ -2689,15 +2691,18 @@ export class StaffSchedulingService {
     scheduleDateStr: string,
     userId: number = 1,
   ): Promise<any> {
-    if (this.isDwsScheduleSyncRunning) {
+    const lockKey = `lock:dws_schedule_sync:${scheduleDateStr}`;
+    const acquired = await this.redisLockService.acquireLock(lockKey, 3600);
+
+    if (!acquired || this.isDwsScheduleSyncRunning) {
       logger.warn(
-        `[DWS SYNC] Previous synchronization is still running. Skipping execution. DATE=${scheduleDateStr}`,
+        `[DWS SYNC] Synchronization is already running on another instance or locally. Skipping execution. DATE=${scheduleDateStr}`,
       );
 
       return {
         schedule_date: scheduleDateStr,
         skipped: true,
-        reason: "Previous DWS synchronization is still running.",
+        reason: "Previous DWS synchronization is still running on another instance or locally.",
       };
     }
 
@@ -3123,6 +3128,9 @@ export class StaffSchedulingService {
       };
     } finally {
       this.isDwsScheduleSyncRunning = false;
+      await this.redisLockService.releaseLock(
+        `lock:dws_schedule_sync:${scheduleDateStr}`,
+      );
     }
   }
 

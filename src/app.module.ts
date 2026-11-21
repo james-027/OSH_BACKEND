@@ -96,6 +96,8 @@ import { ThrottleTrackerService } from "./services/throttle-tracker.service";
 import { ThrottleTrackingService } from "./guards/throttle-tracking.guard";
 import { TransactionSequence } from "./entities/TransactionSequence";
 import { CacheInvalidationModule } from "./modules/cache/cache.module";
+import { PessimisticLockModule } from "./common/pessimistic-lock/pessimistic-lock.module";
+import { RedisLockModule } from "./common/redis-lock/redis-lock.module";
 import { ProfitcenterModule } from "./modules/profitcenters/profitcenter.module";
 import { Profitcenter } from "./entities/Profitcenter";
 import { SupplierModule } from "./modules/suppliers/supplier.module";
@@ -236,6 +238,8 @@ import { SignatoryDetailModule } from "./modules/signatory-details/signatory-det
     BrandGroupModule,
     StaffWarehousesModule,
     CacheInvalidationModule,
+PessimisticLockModule,
+    RedisLockModule,
     ProfitcenterModule,
     SupplierModule,
     DebitAdviceCategoryModule,

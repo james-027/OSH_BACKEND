@@ -53,6 +53,7 @@ import { Warehouse } from "src/entities/Warehouse";
 import { Not } from "typeorm";
 import * as XLSX from "xlsx";
 import { CommonUtilitiesService } from "../../../services/common-utilities.service";
+import { RedisLockService } from "src/common/redis-lock/redis-lock.service";
 
 @Injectable()
 export class StaffsService {
@@ -99,6 +100,7 @@ export class StaffsService {
     private responseMapperService: ResponseMapperService,
     private sseEventEmitter: SSEEventEmitterHelper,
     private commonUtilitiesService: CommonUtilitiesService,
+    private redisLockService: RedisLockService,
   ) {}
 
   private readonly module_name = "STAFFS";
@@ -1147,6 +1149,17 @@ export class StaffsService {
       return;
     }
 
+    const acquired = await this.redisLockService.acquireLock(
+      "lock:staff_scheduled_transfers",
+      600,
+    );
+    if (!acquired) {
+      logger.warn(
+        "processScheduledTransfers already running on another instance, skipping.",
+      );
+      return;
+    }
+
     this.isTransferRunning = true;
 
     try {
@@ -1481,6 +1494,7 @@ export class StaffsService {
       logger.error(err?.stack);
     } finally {
       this.isTransferRunning = false;
+      await this.redisLockService.releaseLock("lock:staff_scheduled_transfers");
     }
   }
 
@@ -3915,6 +3929,17 @@ export class StaffsService {
       return;
     }
 
+    const acquired = await this.redisLockService.acquireLock(
+      "lock:staff_change_status_sync",
+      600,
+    );
+    if (!acquired) {
+      logger.warn(
+        "processScheduleApprovedChangeStatus already running on another instance, skipping.",
+      );
+      return;
+    }
+
     this.isChangeStatusRunning = true;
 
     try {
@@ -4122,6 +4147,7 @@ export class StaffsService {
       logger.error(err?.stack);
     } finally {
       this.isChangeStatusRunning = false;
+      await this.redisLockService.releaseLock("lock:staff_change_status_sync");
     }
   }
 
