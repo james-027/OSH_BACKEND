@@ -19,6 +19,16 @@ export class LogRotationService {
    * Runs checks every 12 hours
    */
   initializeRotation(): void {
+    if (
+      process.env.NODE_APP_INSTANCE &&
+      process.env.NODE_APP_INSTANCE !== "0"
+    ) {
+      logger.info(
+        `📁 [LOG-ROTATION] Skipping log rotation timer on secondary instance (instance ${process.env.NODE_APP_INSTANCE})`,
+      );
+      return;
+    }
+
     logger.info("📁 [LOG-ROTATION] Initializing log rotation service");
 
     // Run initial check immediately
