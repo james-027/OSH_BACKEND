@@ -54,6 +54,7 @@ import { Not } from "typeorm";
 import * as XLSX from "xlsx";
 import { CommonUtilitiesService } from "../../../services/common-utilities.service";
 import { RedisLockService } from "src/common/redis-lock/redis-lock.service";
+import { PessimisticLockService } from "src/common/pessimistic-lock/pessimistic-lock.service";
 
 @Injectable()
 export class StaffsService {
@@ -101,6 +102,7 @@ export class StaffsService {
     private sseEventEmitter: SSEEventEmitterHelper,
     private commonUtilitiesService: CommonUtilitiesService,
     private redisLockService: RedisLockService,
+    private pessimisticLockService: PessimisticLockService,
   ) {}
 
   private readonly module_name = "STAFFS";
@@ -3542,36 +3544,37 @@ export class StaffsService {
 
   async toggleStatus(id: number, userId: number): Promise<any> {
     try {
-      const staff = await this.staffsRepository.findOne({
-        where: { id },
-        relations: ["status", "createdBy", "updatedBy"],
-      });
-
-      if (!staff) {
-        throw new NotFoundException(`Staff with ID ${id} not found`);
-      }
-
       const updatedByUser = await this.usersService.findUserById(userId);
 
       if (!updatedByUser) {
         throw new BadRequestException("Authenticated user not found");
       }
 
-      const newStatusId = staff.status_id === 1 ? 2 : 1;
+      let newStatusId = 1;
 
-      await this.staffsRepository.update(id, {
-        status_id: newStatusId,
-        updated_by: userId,
-      });
+      const updatedStaff = await this.pessimisticLockService.executeWithLock(
+        Staff,
+        id,
+        async (staff, queryRunner) => {
+          newStatusId = staff.status_id === 1 ? 2 : 1;
 
-      const updatedStaff = await this.staffsRepository.findOne({
-        where: { id },
-        relations: ["status", "createdBy", "updatedBy"],
-      });
+          await queryRunner.manager.update(Staff, id, {
+            status_id: newStatusId,
+            updated_by: userId,
+          });
 
-      if (!updatedStaff) {
-        throw new Error("Failed to retrieve updated staff");
-      }
+          const retrieved = await queryRunner.manager.findOne(Staff, {
+            where: { id },
+            relations: ["status", "createdBy", "updatedBy"],
+          });
+
+          if (!retrieved) {
+            throw new Error("Failed to retrieve updated staff");
+          }
+
+          return retrieved;
+        },
+      );
 
       // Audit Trail
       await this.userAuditTrailCreateService.create(

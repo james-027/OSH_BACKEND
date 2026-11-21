@@ -1603,16 +1603,19 @@ export class StaffSchedulingService {
         );
       }
 
+      // 1. Sort IDs to prevent database deadlocks during pessimistic locking
+      const sortedScheduleIds = [...new Set(scheduleIds)].sort((a, b) => a - b);
+
       const scheduleHeaders = await this.scheduleHeaderRepository.find({
         where: {
-          id: In(scheduleIds),
+          id: In(sortedScheduleIds),
         },
         relations: ["status", "createdBy", "updatedBy"],
       });
 
       const foundIds = scheduleHeaders.map((schedule) => schedule.id);
 
-      const missingIds = scheduleIds.filter(
+      const missingIds = sortedScheduleIds.filter(
         (scheduleId) => !foundIds.includes(scheduleId),
       );
 
@@ -1625,11 +1628,31 @@ export class StaffSchedulingService {
       const updatedScheduleHeaders =
         await this.scheduleHeaderRepository.manager.transaction(
           async (transactionalEntityManager) => {
+            // STEP 0: PESSIMISTIC LOCK ON HEADERS (Concurrency & Race Condition guard)
+            const lockedHeaders = await transactionalEntityManager.find(
+              ScheduleHeader,
+              {
+                where: { id: In(sortedScheduleIds) },
+                lock: { mode: "pessimistic_write" },
+              },
+            );
+
+            // Guard: check if any header was already posted
+            const alreadyPosted = lockedHeaders.filter(
+              (h) => h.status_id === STATUS_IDS.POSTED,
+            );
+            if (alreadyPosted.length > 0) {
+              const postedIds = alreadyPosted.map((h) => `#${h.id}`).join(", ");
+              throw new BadRequestException(
+                `Cannot post schedule. Schedule Header(s) [${postedIds}] are already posted.`,
+              );
+            }
+
             // Update Schedule Headers
             await transactionalEntityManager.update(
               ScheduleHeader,
               {
-                id: In(scheduleIds),
+                id: In(sortedScheduleIds),
               },
               {
                 status_id: STATUS_IDS.POSTED,
@@ -1643,7 +1666,7 @@ export class StaffSchedulingService {
             await transactionalEntityManager.update(
               ScheduleDetail,
               {
-                schedule_header_id: In(scheduleIds),
+                schedule_header_id: In(sortedScheduleIds),
               },
               {
                 attendance_status_id: STATUS_IDS.PENDING,
@@ -1888,16 +1911,19 @@ export class StaffSchedulingService {
         );
       }
 
+      // 1. Sort IDs to prevent database deadlocks during pessimistic locking
+      const sortedScheduleIds = [...new Set(scheduleIds)].sort((a, b) => a - b);
+
       const scheduleHeaders = await this.scheduleHeaderRepository.find({
         where: {
-          id: In(scheduleIds),
+          id: In(sortedScheduleIds),
         },
         relations: ["status", "createdBy", "updatedBy"],
       });
 
       const foundIds = scheduleHeaders.map((schedule) => schedule.id);
 
-      const missingIds = scheduleIds.filter(
+      const missingIds = sortedScheduleIds.filter(
         (scheduleId) => !foundIds.includes(scheduleId),
       );
 
@@ -1910,10 +1936,32 @@ export class StaffSchedulingService {
       const updatedScheduleHeaders =
         await this.scheduleHeaderRepository.manager.transaction(
           async (transactionalEntityManager) => {
+            // STEP 0: PESSIMISTIC LOCK ON HEADERS (Concurrency & Race Condition guard)
+            const lockedHeaders = await transactionalEntityManager.find(
+              ScheduleHeader,
+              {
+                where: { id: In(sortedScheduleIds) },
+                lock: { mode: "pessimistic_write" },
+              },
+            );
+
+            // Guard: check if any header was already cancelled
+            const alreadyCancelled = lockedHeaders.filter(
+              (h) => h.status_id === STATUS_IDS.CANCELLED,
+            );
+            if (alreadyCancelled.length > 0) {
+              const cancelledIds = alreadyCancelled
+                .map((h) => `#${h.id}`)
+                .join(", ");
+              throw new BadRequestException(
+                `Cannot cancel schedule. Schedule Header(s) [${cancelledIds}] are already cancelled.`,
+              );
+            }
+
             await transactionalEntityManager.update(
               ScheduleHeader,
               {
-                id: In(scheduleIds),
+                id: In(sortedScheduleIds),
               },
               {
                 status_id: STATUS_IDS.CANCELLED,
@@ -1928,7 +1976,7 @@ export class StaffSchedulingService {
               ScheduleHeader,
               {
                 where: {
-                  id: In(scheduleIds),
+                  id: In(sortedScheduleIds),
                 },
                 relations: ["status", "createdBy", "updatedBy"],
               },

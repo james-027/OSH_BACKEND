@@ -3,7 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
 } from "@nestjs/common";
-import { DataSource, EntityTarget, ObjectLiteral, QueryRunner } from "typeorm";
+import { DataSource, EntityTarget, ObjectLiteral, QueryRunner, In } from "typeorm";
 import logger from "src/config/logger";
 
 export interface LockExecutionOptions<T> {
@@ -123,6 +123,92 @@ export class PessimisticLockService {
       }
       logger.error(
         `[PessimisticLock] Transaction rolled back for ${entityName} #${id}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+  }
+
+  /**
+   * Execute an atomic bulk operation on multiple entity records with pessimistic row locks.
+   * Deadlock-free: automatically sorts IDs in ascending order before acquiring locks.
+   *
+   * @param entityClass - The TypeORM Entity class
+   * @param ids - Array of primary key IDs to lock
+   * @param mutator - Fast callback receiving (entities, queryRunner)
+   * @param options - Optional relations, expectedStatus, statusField
+   * @returns Array of locked/mutated entities
+   */
+  async executeWithBulkLock<T extends ObjectLiteral>(
+    entityClass: EntityTarget<T>,
+    ids: (number | string)[],
+    mutator: (entities: T[], queryRunner: QueryRunner) => Promise<T[] | void> | T[] | void,
+    options?: LockExecutionOptions<T>,
+  ): Promise<T[]> {
+    if (!ids || ids.length === 0) return [];
+
+    // Deadlock prevention: sort IDs in ascending order
+    const sortedIds = [...new Set(ids)].sort(
+      (a, b) => (Number(a) || 0) - (Number(b) || 0),
+    );
+
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    const entityName =
+      typeof entityClass === "function"
+        ? entityClass.name
+        : String(entityClass);
+
+    try {
+      const entities = await queryRunner.manager.find(entityClass, {
+        where: { id: In(sortedIds) } as any,
+        relations: options?.relations,
+        lock: { mode: "pessimistic_write" }, // SELECT ... WHERE id IN (...) FOR UPDATE
+      });
+
+      if (entities.length === 0) {
+        throw new NotFoundException(
+          `No ${entityName} records found for provided IDs.`,
+        );
+      }
+
+      // Check expected status if specified
+      if (options?.expectedStatus !== undefined) {
+        const statusField = (options.statusField || "status_id") as keyof T;
+        const allowed = Array.isArray(options.expectedStatus)
+          ? options.expectedStatus.map(Number)
+          : [Number(options.expectedStatus)];
+
+        for (const entity of entities) {
+          const currentStatus = Number(entity[statusField]);
+          if (!allowed.includes(currentStatus)) {
+            throw new BadRequestException(
+              options.statusErrorMessage ||
+                `${entityName} #${entity.id} is no longer in a valid state for this action (current status: ${currentStatus}).`,
+            );
+          }
+        }
+      }
+
+      const mutated = await mutator(entities, queryRunner);
+      await queryRunner.commitTransaction();
+
+      logger.debug(
+        `[PessimisticLock] Successfully locked & updated ${entities.length} records for ${entityName}`,
+      );
+
+      return (mutated as T[]) || entities;
+    } catch (error) {
+      if (queryRunner.isTransactionActive) {
+        await queryRunner.rollbackTransaction();
+      }
+      logger.error(
+        `[PessimisticLock] Bulk transaction rolled back for ${entityName}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );

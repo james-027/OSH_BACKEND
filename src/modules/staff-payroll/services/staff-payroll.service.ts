@@ -1172,7 +1172,9 @@ export class StaffPayrollService {
             {
               service: "StaffPayrollService",
               method: "create",
-              raw_data: JSON.stringify(this.sanitizePayrollForAudit(headerWithRelations)),
+              raw_data: JSON.stringify(
+                this.sanitizePayrollForAudit(headerWithRelations),
+              ),
               description: `Created payroll ${headerWithRelations.id} (${abbrName})`,
               status_id: 1,
             },
@@ -1186,7 +1188,8 @@ export class StaffPayrollService {
               action_id: ACTION_IDS.ADD,
               description: `Add Payroll ${headerWithRelations.id}`,
               raw_data: JSON.stringify({
-                savedPayrollHeader: this.sanitizePayrollForAudit(headerWithRelations),
+                savedPayrollHeader:
+                  this.sanitizePayrollForAudit(headerWithRelations),
               }),
               created_by: userId,
             });
@@ -3056,7 +3059,9 @@ export class StaffPayrollService {
         {
           service: "Staff Payroll Service",
           method: "",
-          raw_data: JSON.stringify(updatedPayrollHeaders.map((p) => this.sanitizePayrollForAudit(p))),
+          raw_data: JSON.stringify(
+            updatedPayrollHeaders.map((p) => this.sanitizePayrollForAudit(p)),
+          ),
           description: `Posted Payroll Headers: ${sortedPayrollIds.join(", ")}`,
           status_id: 1,
         },
@@ -3300,7 +3305,9 @@ export class StaffPayrollService {
         {
           service: "Staff Payroll Service",
           method: "",
-          raw_data: JSON.stringify(updatedPayrollHeaders.map((p) => this.sanitizePayrollForAudit(p))),
+          raw_data: JSON.stringify(
+            updatedPayrollHeaders.map((p) => this.sanitizePayrollForAudit(p)),
+          ),
           description: `Revert Payroll Remarks: ${updatePayrollDto.remarks}`,
           status_id: 1,
         },
@@ -3456,16 +3463,19 @@ export class StaffPayrollService {
         );
       }
 
+      // 1. Sort IDs to prevent database deadlocks during pessimistic locking
+      const sortedPayrollIds = [...new Set(payrollIds)].sort((a, b) => a - b);
+
       const payrollHeaders = await this.payrollHeaderRepository.find({
         where: {
-          id: In(payrollIds),
+          id: In(sortedPayrollIds),
         },
         relations: ["status", "createdBy", "updatedBy"],
       });
 
       const foundIds = payrollHeaders.map((payroll) => payroll.id);
 
-      const missingIds = payrollIds.filter(
+      const missingIds = sortedPayrollIds.filter(
         (payrollId) => !foundIds.includes(payrollId),
       );
 
@@ -3478,11 +3488,33 @@ export class StaffPayrollService {
       const updatedPayrollHeaders =
         await this.payrollHeaderRepository.manager.transaction(
           async (transactionalEntityManager) => {
+            // STEP 0: PESSIMISTIC LOCK ON HEADERS (Concurrency & Race Condition guard)
+            const lockedHeaders = await transactionalEntityManager.find(
+              PayrollHeader,
+              {
+                where: { id: In(sortedPayrollIds) },
+                lock: { mode: "pessimistic_write" },
+              },
+            );
+
+            // Guard: check if any header was already cancelled
+            const alreadyCancelledHeaders = lockedHeaders.filter(
+              (h) => h.status_id === STATUS_IDS.CANCELLED,
+            );
+            if (alreadyCancelledHeaders.length > 0) {
+              const cancelledIds = alreadyCancelledHeaders
+                .map((h) => `#${h.id}`)
+                .join(", ");
+              throw new BadRequestException(
+                `Cannot cancel payroll. Payroll Header(s) [${cancelledIds}] are already cancelled.`,
+              );
+            }
+
             // Update Payroll Headers
             await transactionalEntityManager.update(
               PayrollHeader,
               {
-                id: In(payrollIds),
+                id: In(sortedPayrollIds),
               },
               {
                 status_id: STATUS_IDS.CANCELLED,
@@ -3494,7 +3526,7 @@ export class StaffPayrollService {
 
             // Reset attendance status & specific billing flags for related schedule details (DRY)
             await this.resetScheduleDetailsBillingStatus(
-              payrollHeaders,
+              lockedHeaders,
               userId,
               transactionalEntityManager,
             );
@@ -3503,7 +3535,7 @@ export class StaffPayrollService {
               PayrollHeader,
               {
                 where: {
-                  id: In(payrollIds),
+                  id: In(sortedPayrollIds),
                 },
                 relations: ["status", "createdBy", "updatedBy"],
               },
@@ -3517,7 +3549,9 @@ export class StaffPayrollService {
         {
           service: "Staff Payroll Service",
           method: "",
-          raw_data: JSON.stringify(updatedPayrollHeaders.map((p) => this.sanitizePayrollForAudit(p))),
+          raw_data: JSON.stringify(
+            updatedPayrollHeaders.map((p) => this.sanitizePayrollForAudit(p)),
+          ),
           description: `Cancelled Payroll Remarks: ${updatePayrollDto.remarks}`,
           status_id: 1,
         },

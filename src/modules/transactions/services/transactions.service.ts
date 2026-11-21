@@ -1,8 +1,14 @@
-import { BadRequestException, Injectable } from "@nestjs/common";
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository, DataSource, Not, In } from "typeorm";
 import { TransactionHeader } from "../../../entities/TransactionHeader";
 import { TransactionDetail } from "../../../entities/TransactionDetail";
+import { Location } from "../../../entities/Location";
+import { PessimisticLockService } from "../../../common/pessimistic-lock/pessimistic-lock.service";
 import { CreateTransactionHeaderDto } from "../dto/CreateTransactionHeaderDto";
 import { UpdateTransactionHeaderDto } from "../dto/UpdateTransactionHeaderDto";
 import { CreateTransactionDetailDto } from "../dto/CreateTransactionDetailDto";
@@ -37,6 +43,7 @@ export class TransactionsService {
     private commonUtilitiesService: CommonUtilitiesService,
     private sseEventEmitter: SSEEventEmitterHelper,
     private emailService: EmailService,
+    private pessimisticLockService: PessimisticLockService,
   ) {}
 
   // HEADER CRUD
@@ -185,58 +192,78 @@ export class TransactionsService {
 
   // Post transaction (set status_id to 4)
   async postTransaction(id: number, user_id: number) {
-    // Update header status
-    const header = await this.headerRepo.findOne({
-      where: { id },
-      relations: ["location"],
-    });
-    if (!header) throw new Error("Transaction header not found");
-    if (header.status_id === 4) {
-      throw new Error("Transaction is already posted.");
-    }
-    // Check for duplicates (not cancelled)
-    const duplicate = await this.headerRepo.findOne({
-      where: {
-        location_id: header.location_id,
-        trans_date: header.trans_date,
-        access_key_id: header.access_key_id,
-        status_id: 4,
-        id: Not(id),
-      },
-    });
-    if (duplicate) {
-      throw new Error(
-        `A transaction already exists for this location, date: ${formatDateToMonthYear(header.trans_date)}, (posted).`,
-      );
-    }
-    const dataToUpdate: any = {
-      status_id: 4,
-      updated_by: user_id,
-    };
-    // Generate trans_number if not set
-    if (!header.trans_number) {
-      // Get location_abbr
-      const location_abbr = header.location?.location_abbr || "LOC";
-      const access_key_id = header.access_key_id;
-      const trans_date = new Date(header.trans_date);
+    await this.pessimisticLockService.executeWithLock(
+      TransactionHeader,
+      id,
+      async (header, queryRunner) => {
+        if (header.status_id === 4) {
+          throw new BadRequestException("Transaction is already posted.");
+        }
 
-      // Generate using bulletproof service with database-level locking
-      const trans_number =
-        await this.commonUtilitiesService.generateTransactionNumber({
-          transaction_type: "INCENTIVES",
-          location_id: header.location_id,
-          vendor_id: 0,
-          access_key_id,
-          format: "{abbr}{key}{year}-{seq:4}",
-          reset_per_year: true,
-          currentDate: trans_date,
-          abbr: location_abbr,
+        // Check for duplicates (not cancelled)
+        const duplicate = await queryRunner.manager.findOne(TransactionHeader, {
+          where: {
+            location_id: header.location_id,
+            trans_date: header.trans_date,
+            access_key_id: header.access_key_id,
+            status_id: 4,
+            id: Not(id),
+          },
         });
+        if (duplicate) {
+          throw new BadRequestException(
+            `A transaction already exists for this location, date: ${formatDateToMonthYear(header.trans_date)}, (posted).`,
+          );
+        }
 
-      dataToUpdate.trans_number = trans_number;
-      header.trans_number = trans_number;
-    }
-    await this.headerRepo.update(id, dataToUpdate);
+        const dataToUpdate: any = {
+          status_id: 4,
+          updated_by: user_id,
+        };
+
+        // Generate trans_number if not set
+        if (!header.trans_number) {
+          // const location = await queryRunner.manager.findOne(Location, {
+          //   where: { id: header.location_id },
+          // });
+          // const location_abbr = location?.location_abbr || "LOC";
+          const location_abbr = header.location?.location_abbr || "LOC";
+          const access_key_id = header.access_key_id;
+          const trans_date = new Date(header.trans_date);
+
+          // Generate using bulletproof service with database-level locking
+          const trans_number =
+            await this.commonUtilitiesService.generateTransactionNumber({
+              transaction_type: "INCENTIVES",
+              location_id: header.location_id,
+              vendor_id: 0,
+              access_key_id,
+              format: "{abbr}{key}{year}-{seq:4}",
+              reset_per_year: true,
+              currentDate: trans_date,
+              abbr: location_abbr,
+            });
+
+          dataToUpdate.trans_number = trans_number;
+          header.trans_number = trans_number;
+        }
+
+        await queryRunner.manager.update(TransactionHeader, id, dataToUpdate);
+
+        // Update all related details status
+        await queryRunner.manager.update(
+          TransactionDetail,
+          { transaction_header_id: id },
+          { status_id: 4 },
+        );
+
+        return header;
+      },
+      {
+        relations: ["location"], // <-- Ipapasa lang ito sa options!
+      },
+    );
+
     await this.userAuditTrailCreateService.create(
       {
         service: "transactions",
@@ -247,11 +274,7 @@ export class TransactionsService {
       },
       user_id,
     );
-    // Update all related details status
-    await this.detailRepo.update(
-      { transaction_header_id: id },
-      { status_id: 4 },
-    );
+
     // SSE Events
     try {
       this.sseEventEmitter.emitUpdateSignal("transactions", id);
@@ -264,20 +287,34 @@ export class TransactionsService {
 
   // Cancel transaction (set status_id to 5)
   async cancelTransaction(id: number, user_id: number, cancel_reason: string) {
-    const header = await this.headerRepo.findOne({
-      where: { id },
-    });
-    if (!header) throw new Error("Transaction header not found");
-    if (header.status_id === 5) {
-      throw new Error("Transaction header is already cancelled.");
-    }
+    await this.pessimisticLockService.executeWithLock(
+      TransactionHeader,
+      id,
+      async (header, queryRunner) => {
+        if (header.status_id === 5) {
+          throw new BadRequestException(
+            "Transaction header is already cancelled.",
+          );
+        }
 
-    // Update header status
-    await this.headerRepo.update(id, {
-      status_id: 5,
-      updated_by: user_id,
-      cancel_reason,
-    });
+        // Update header status
+        await queryRunner.manager.update(TransactionHeader, id, {
+          status_id: 5,
+          updated_by: user_id,
+          cancel_reason,
+        });
+
+        // Update all related details status
+        await queryRunner.manager.update(
+          TransactionDetail,
+          { transaction_header_id: id },
+          { status_id: 5 },
+        );
+
+        return header;
+      },
+    );
+
     await this.userAuditTrailCreateService.create(
       {
         service: "transactions",
@@ -288,11 +325,7 @@ export class TransactionsService {
       },
       user_id,
     );
-    // Update all related details status
-    await this.detailRepo.update(
-      { transaction_header_id: id },
-      { status_id: 5 },
-    );
+
     // SSE Events
     try {
       this.sseEventEmitter.emitUpdateSignal("transactions", id);
@@ -691,130 +724,145 @@ export class TransactionsService {
       throw new BadRequestException("No transaction IDs provided");
     }
 
-    // 1. Fetch all requested transaction headers
-    const headers = await this.headerRepo.find({
-      where: { id: In(ids) },
-      relations: ["location"],
-    });
+    const eligibleIds: number[] = [];
 
-    if (headers.length === 0) {
-      throw new BadRequestException(
-        "No valid transactions found for given IDs.",
-      );
-    }
-
-    // Filter out headers already in the target status
-    const eligibleHeaders = headers.filter((h) => h.status_id !== status_id);
-    if (eligibleHeaders.length === 0) {
-      return headers; // Return unchanged if all items are already in target status
-    }
-
-    const eligibleIds = eligibleHeaders.map((h) => h.id);
-    const conflictDetails: string[] = [];
-
-    // 2. VALIDATION CHECKS (Posting = 4, Reverting = 3)
-    if (status_id === 4 || status_id === 3) {
-      // -------------------------------------------------------------
-      // A. IN-MEMORY CHECK: Collect duplicates WITHIN the batch
-      // -------------------------------------------------------------
-      const seenKeys = new Map<string, string>();
-
-      for (const header of eligibleHeaders) {
-        const key = `${header.location_id}_${header.trans_date}_${header.access_key_id}`;
-        const currentDisplay = header.trans_number || `ID ${header.id}`;
-
-        if (seenKeys.has(key)) {
-          const previousDisplay = seenKeys.get(key);
-          conflictDetails.push(
-            `Transaction #${currentDisplay} conflicts with Transaction #${previousDisplay} in your selection (Location: ${header.location?.location_name}, Date: ${formatDateToMonthYear(header.trans_date)}).`,
-          );
-        } else {
-          seenKeys.set(key, currentDisplay);
+    await this.pessimisticLockService.executeWithBulkLock(
+      TransactionHeader,
+      ids,
+      async (headers, queryRunner) => {
+        // Filter out headers already in the target status
+        const eligibleHeaders = headers.filter((h) => h.status_id !== status_id);
+        if (eligibleHeaders.length === 0) {
+          return headers; // Return unchanged if all items are already in target status
         }
-      }
 
-      // -------------------------------------------------------------
-      // B. DATABASE CHECK: Collect duplicates against EXISTING records
-      // -------------------------------------------------------------
-      const duplicateCriteria = eligibleHeaders.map((h) => ({
-        location_id: h.location_id,
-        trans_date: h.trans_date,
-        access_key_id: h.access_key_id,
-        status_id: status_id === 4 ? 4 : Not(5),
-        id: Not(In(eligibleIds)), // Exclude all batch IDs
-      }));
+        eligibleIds.push(...eligibleHeaders.map((h) => h.id));
+        const conflictDetails: string[] = [];
 
-      const dbDuplicates = await this.headerRepo.find({
-        where: duplicateCriteria,
-        relations: ["location"],
-      });
+        // 2. VALIDATION CHECKS (Posting = 4, Reverting = 3)
+        if (status_id === 4 || status_id === 3) {
+          // A. IN-MEMORY CHECK: Collect duplicates WITHIN the batch
+          const seenKeys = new Map<string, string>();
 
-      if (dbDuplicates.length > 0) {
-        for (const dup of dbDuplicates) {
-          const locName =
-            dup.location?.location_name || `Location ID ${dup.location_id}`;
-          let exceptionMessage = `Bulk transaction operation rejected: A transaction already exists for location ${locName} on date ${formatDateToMonthYear(dup.trans_date)}.`;
-          if (status_id === 4) {
-            exceptionMessage += ` (already posted).`;
-          } else if (status_id === 3) {
-            exceptionMessage += ` (not cancelled).`;
+          for (const header of eligibleHeaders) {
+            const key = `${header.location_id}_${header.trans_date}_${header.access_key_id}`;
+            const currentDisplay = header.trans_number || `ID ${header.id}`;
+
+            if (seenKeys.has(key)) {
+              const previousDisplay = seenKeys.get(key);
+              conflictDetails.push(
+                `Transaction #${currentDisplay} conflicts with Transaction #${previousDisplay} in your selection (Location ID: ${header.location_id}, Date: ${formatDateToMonthYear(header.trans_date)}).`,
+              );
+            } else {
+              seenKeys.set(key, currentDisplay);
+            }
           }
-          conflictDetails.push(exceptionMessage);
+
+          // B. DATABASE CHECK: Collect duplicates against EXISTING records
+          const duplicateCriteria = eligibleHeaders.map((h) => ({
+            location_id: h.location_id,
+            trans_date: h.trans_date,
+            access_key_id: h.access_key_id,
+            status_id: status_id === 4 ? 4 : Not(5),
+            id: Not(In(eligibleIds)), // Exclude all batch IDs
+          }));
+
+          const dbDuplicates = await queryRunner.manager.find(TransactionHeader, {
+            where: duplicateCriteria,
+          });
+
+          if (dbDuplicates.length > 0) {
+            for (const dup of dbDuplicates) {
+              let exceptionMessage = `Bulk transaction operation rejected: A transaction already exists for location ID ${dup.location_id} on date ${formatDateToMonthYear(dup.trans_date)}.`;
+              if (status_id === 4) {
+                exceptionMessage += ` (already posted).`;
+              } else if (status_id === 3) {
+                exceptionMessage += ` (not cancelled).`;
+              }
+              conflictDetails.push(exceptionMessage);
+            }
+          }
+
+          // C. THROW EXCEPTION IF ANY CONFLICTS EXIST
+          if (conflictDetails.length > 0) {
+            throw new BadRequestException({
+              message:
+                `Bulk operation rejected due to the following conflicts:\n${conflictDetails.join("\n")}` ||
+                "Bulk operation rejected due to conflicts.",
+              errors: conflictDetails,
+            });
+          }
         }
-      }
 
-      // -------------------------------------------------------------
-      // C. THROW EXCEPTION IF ANY CONFLICTS EXIST
-      // -------------------------------------------------------------
-      if (conflictDetails.length > 0) {
-        throw new BadRequestException({
-          message:
-            `Bulk operation rejected due to the following conflicts:\n${conflictDetails.join("\n")}` ||
-            "Bulk operation rejected due to conflicts.",
-          errors: conflictDetails,
-        });
-      }
-    }
+        // 3. GENERATE TRANSACTION NUMBERS FOR POSTED STATUS (if missing)
+        const headersNeedingTransNumber = eligibleHeaders.filter(
+          (h) => status_id === 4 && !h.trans_number,
+        );
 
-    // 3. GENERATE TRANSACTION NUMBERS FOR POSTED STATUS (if missing)
-    const headersNeedingTransNumber = eligibleHeaders.filter(
-      (h) => status_id === 4 && !h.trans_number,
-    );
+        if (headersNeedingTransNumber.length > 0) {
+          const locIds = [
+            ...new Set(
+              headersNeedingTransNumber
+                .map((h) => h.location_id)
+                .filter(Boolean),
+            ),
+          ];
+          const locations =
+            locIds.length > 0
+              ? await queryRunner.manager.find(Location, {
+                  where: { id: In(locIds) },
+                })
+              : [];
+          const locMap = new Map(locations.map((l) => [l.id, l.location_abbr]));
 
-    for (const header of headersNeedingTransNumber) {
-      const location_abbr = header.location?.location_abbr || "LOC";
-      const trans_date = new Date(header.trans_date);
+          for (const header of headersNeedingTransNumber) {
+            const location_abbr = locMap.get(header.location_id) || "LOC";
+            const trans_date = new Date(header.trans_date);
 
-      const trans_number =
-        await this.commonUtilitiesService.generateTransactionNumber({
-          transaction_type: "INCENTIVES",
-          location_id: header.location_id,
-          vendor_id: 0,
-          access_key_id: header.access_key_id,
-          format: "{abbr}{key}{year}-{seq:4}",
-          reset_per_year: true,
-          currentDate: trans_date,
-          abbr: location_abbr,
-        });
+            const trans_number =
+              await this.commonUtilitiesService.generateTransactionNumber({
+                transaction_type: "INCENTIVES",
+                location_id: header.location_id,
+                vendor_id: 0,
+                access_key_id: header.access_key_id,
+                format: "{abbr}{key}{year}-{seq:4}",
+                reset_per_year: true,
+                currentDate: trans_date,
+                abbr: location_abbr,
+              });
 
-      await this.headerRepo.update(header.id, { trans_number });
-    }
+            header.trans_number = trans_number;
+            await queryRunner.manager.update(TransactionHeader, header.id, {
+              trans_number,
+            });
+          }
+        }
 
-    // 4. BATCH DB UPDATE FOR HEADERS
-    const headerUpdatePayload: Record<string, any> = {
-      status_id,
-      updated_by: user_id,
-    };
+        // 4. BATCH DB UPDATE FOR HEADERS
+        const headerUpdatePayload: Record<string, any> = {
+          status_id,
+          updated_by: user_id,
+        };
 
-    if (status_id === 5 && reason) headerUpdatePayload.cancel_reason = reason;
-    if (status_id === 3 && reason) headerUpdatePayload.undo_reason = reason;
+        if (status_id === 5 && reason) headerUpdatePayload.cancel_reason = reason;
+        if (status_id === 3 && reason) headerUpdatePayload.undo_reason = reason;
 
-    await this.headerRepo.update({ id: In(eligibleIds) }, headerUpdatePayload);
+        await queryRunner.manager.update(
+          TransactionHeader,
+          { id: In(eligibleIds) },
+          headerUpdatePayload,
+        );
 
-    // 5. BATCH DB UPDATE FOR DETAILS
-    await this.detailRepo.update(
-      { transaction_header_id: In(eligibleIds) },
-      { status_id },
+        // 5. BATCH DB UPDATE FOR DETAILS
+        await queryRunner.manager.update(
+          TransactionDetail,
+          { transaction_header_id: In(eligibleIds) },
+          { status_id },
+        );
+
+        return headers;
+      },
+      // Note: NO relations passed! Completely clean and fast for bulk operations (even 100+ records)
     );
 
     // 6. SSE EMISSION
@@ -826,8 +874,9 @@ export class TransactionsService {
     }
 
     // Return updated records
+    const resultIds = eligibleIds.length > 0 ? eligibleIds : ids;
     return this.headerRepo.find({
-      where: { id: In(eligibleIds) },
+      where: { id: In(resultIds) },
       relations: ["location"],
     });
   }
