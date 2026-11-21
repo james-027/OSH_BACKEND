@@ -1,8 +1,12 @@
-import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
+import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
 import { Subject, Observable, Subscription, interval } from "rxjs";
 import { tap } from "rxjs/operators";
+import type { RedisClientType } from "redis";
 import logger from "src/config/logger";
 import { getLocalISOTimestamp } from "src/utils/date.utils";
+import { getRedisClient, initializeRedisClient } from "src/config/cache.config";
+
+const SSE_REDIS_CHANNEL = "sse:broadcast_channel";
 
 /**
  * SSE Event interface for pure broadcast architecture
@@ -39,10 +43,10 @@ export interface SubscriptionStats {
 }
 
 @Injectable()
-export class SSEEmitterService implements OnModuleInit {
+export class SSEEmitterService implements OnModuleInit, OnModuleDestroy {
   // private readonly logger = new Logger(SSEEmitterService.name);
 
-  // Single global broadcast subject for all connected clients
+  // Single global broadcast subject for all connected clients on this instance
   private broadcastSubject = new Subject<SSEEvent>();
 
   // Heartbeat interval subscription to keep connections alive
@@ -62,11 +66,91 @@ export class SSEEmitterService implements OnModuleInit {
     }
   >();
 
+  // Redis Pub/Sub client for multi-instance (PM2 cluster) synchronization
+  private subscriberClient: RedisClientType | null = null;
+  private isRedisPubSubActive = false;
+
   /**
-   * Initialize heartbeat on module startup
+   * Initialize heartbeat and Redis Pub/Sub on module startup
    */
-  onModuleInit() {
+  async onModuleInit() {
     this.startHeartbeat();
+    await this.initRedisPubSub();
+  }
+
+  /**
+   * Clean up resources on module destroy
+   */
+  async onModuleDestroy() {
+    if (this.heartbeatSubscription) {
+      this.heartbeatSubscription.unsubscribe();
+    }
+    if (this.subscriberClient && this.subscriberClient.isOpen) {
+      try {
+        await this.subscriberClient.unsubscribe(SSE_REDIS_CHANNEL);
+        await this.subscriberClient.quit();
+        logger.info("[SSE Redis] Subscriber client closed cleanly");
+      } catch (err) {
+        logger.warn(`[SSE Redis] Error closing subscriber client: ${err}`);
+      }
+    }
+  }
+
+  /**
+   * Initialize Redis Pub/Sub for horizontal scaling across multiple PM2 instances
+   */
+  private async initRedisPubSub(): Promise<void> {
+    const useRedis = process.env.USE_REDIS !== "false";
+    if (!useRedis) {
+      logger.info(
+        "[SSE Redis] Redis is disabled (USE_REDIS=false). Operating in single-instance local mode.",
+      );
+      return;
+    }
+
+    try {
+      let client = getRedisClient();
+      if (!client || !client.isOpen) {
+        client = await initializeRedisClient();
+      }
+
+      if (!client || !client.isOpen) {
+        logger.warn(
+          "[SSE Redis] Redis client unavailable. Operating in local mode.",
+        );
+        return;
+      }
+
+      // Create duplicate connection dedicated for subscriber
+      this.subscriberClient = client.duplicate() as RedisClientType;
+      this.subscriberClient.on("error", (err) => {
+        logger.error(
+          `[SSE Redis Subscriber] Error: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+
+      await this.subscriberClient.connect();
+      await this.subscriberClient.subscribe(SSE_REDIS_CHANNEL, (message) => {
+        try {
+          const event: SSEEvent = JSON.parse(message);
+          this.emitLocally(event);
+        } catch (parseError) {
+          logger.error(
+            `[SSE Redis] Failed to parse message from Redis: ${parseError}`,
+          );
+        }
+      });
+
+      this.isRedisPubSubActive = true;
+      logger.info(
+        `[SSE Redis] ✅ Subscribed to channel "${SSE_REDIS_CHANNEL}". Multi-PM2 cluster synchronization ready.`,
+      );
+    } catch (err) {
+      this.isRedisPubSubActive = false;
+      logger.warn(
+        `[SSE Redis] Could not connect to Redis Pub/Sub (${err instanceof Error ? err.message : String(err)}). Falling back to local mode.`,
+      );
+    }
   }
 
   /**
@@ -160,11 +244,45 @@ export class SSEEmitterService implements OnModuleInit {
   }
 
   /**
-   * Broadcast event to ALL connected clients
-   * This is the only emission method needed for pure broadcast
+   * Broadcast event to ALL connected clients across ALL PM2 instances
+   * When Redis is available, publishes to Redis channel to reach all instances.
+   * In single-instance/fallback mode, emits directly to local clients.
    * @param event - The SSE event to broadcast
    */
   broadcastEvent(event: SSEEvent): void {
+    if (this.isRedisPubSubActive) {
+      this.publishToRedis(event);
+    } else {
+      this.emitLocally(event);
+    }
+  }
+
+  /**
+   * Publish event to Redis Pub/Sub channel
+   * Falls back to local emit if publishing fails
+   * @private
+   */
+  private async publishToRedis(event: SSEEvent): Promise<void> {
+    try {
+      const client = getRedisClient();
+      if (!client || !client.isOpen) {
+        this.emitLocally(event);
+        return;
+      }
+      await client.publish(SSE_REDIS_CHANNEL, JSON.stringify(event));
+    } catch (err) {
+      logger.error(
+        `[SSE Redis] Publish failed: ${err instanceof Error ? err.message : String(err)}. Falling back to local emit.`,
+      );
+      this.emitLocally(event);
+    }
+  }
+
+  /**
+   * Emit event to locally connected clients on this instance
+   * @private
+   */
+  private emitLocally(event: SSEEvent): void {
     // Track emitted resource
     const resourceKey = `${event.resource}:${event.resourceId || "*"}`;
     const existing = this.emittedResources.get(resourceKey);
@@ -179,10 +297,10 @@ export class SSEEmitterService implements OnModuleInit {
     logger.info(
       `[SSE] Event emitted: ${event.type} - ${event.resource}${
         event.resourceId ? `:${event.resourceId}` : ""
-      } | Active subscriptions: ${this.subscriptionRegistry.size}`,
+      } | Active subscriptions on this instance: ${this.subscriptionRegistry.size}`,
     );
 
-    // Emit to all subscribers
+    // Emit to all subscribers on this instance
     this.broadcastSubject.next(event);
 
     logger.info(
