@@ -2186,6 +2186,11 @@ export class ReqTransactionHeadersService {
 
             return globalQueue.add(async () => {
               const fileProcessStartTime = Date.now();
+              const globalSlot =
+                await GlobalFileProcessingQueueService.acquireGlobalSlot(
+                  2,
+                  45000,
+                );
               GlobalFileProcessingQueueService.onFileProcessingStart(
                 uploadId,
                 fileIndex,
@@ -2360,6 +2365,10 @@ export class ReqTransactionHeadersService {
                     (fileError as Error).message || "Error processing file",
                   field: "file_processing",
                 });
+              } finally {
+                await GlobalFileProcessingQueueService.releaseGlobalSlot(
+                  globalSlot,
+                );
               }
             });
           });
