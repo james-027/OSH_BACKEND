@@ -83,7 +83,6 @@ export class WarehousesService {
       warehouse_code: w.warehouse_code,
       warehouse_type_id: w.warehouse_type_id,
       account_group_id: w.account_group_id ?? null,
-      warehouse_group_id: w.account_group_id ?? null,
       access_key_id: w.access_key_id,
       location_id: w.location_id,
       segment_id: w.segment_id,
@@ -145,12 +144,6 @@ export class WarehousesService {
         ? w.accountGroup.account_group_name
         : null,
       account_group_abbr: w.accountGroup
-        ? w.accountGroup.account_group_abbr
-        : null,
-      warehouse_group_name: w.accountGroup
-        ? w.accountGroup.account_group_name
-        : null,
-      warehouse_group_abbr: w.accountGroup
         ? w.accountGroup.account_group_abbr
         : null,
       created_user: w.createdBy
@@ -288,8 +281,7 @@ export class WarehousesService {
       throw new BadRequestException("segment_id or brand_id is required");
     }
 
-    const accountGroupId =
-      createDto.account_group_id ?? createDto.warehouse_group_id;
+    const accountGroupId = createDto.account_group_id;
     if (accountGroupId) {
       const groupExists = await this.accountGroupsRepository.findOne({
         where: { id: accountGroupId },
@@ -441,8 +433,7 @@ export class WarehousesService {
           ? Boolean(updateDto.restrict_geofence)
           : false;
     }
-    const accountGroupId =
-      updateDto.account_group_id ?? updateDto.warehouse_group_id;
+    const accountGroupId = updateDto.account_group_id;
     if (accountGroupId !== undefined) {
       if (accountGroupId !== null) {
         const groupExists = await this.accountGroupsRepository.findOne({
@@ -1256,8 +1247,6 @@ export class WarehousesService {
       const rawGroup =
         row.account_group ??
         row.account_group_id ??
-        row.warehouse_group ??
-        row.warehouse_group_id ??
         row.group ??
         row.account_group_name ??
         row.account_group_abbr;
@@ -1484,11 +1473,6 @@ export class WarehousesService {
           account_group_name:
             matchedAccountGroup?.account_group_name || null,
           account_group_abbr:
-            matchedAccountGroup?.account_group_abbr || null,
-          warehouse_group_id: saved.account_group_id ?? null,
-          warehouse_group_name:
-            matchedAccountGroup?.account_group_name || null,
-          warehouse_group_abbr:
             matchedAccountGroup?.account_group_abbr || null,
           pos_availability_id: saved.pos_availability_id,
           pos_availability_name: matchedPosType?.pos_availability || null,
