@@ -26,6 +26,7 @@ import { Brand } from "../entities/Brand";
 import { BrandGroup } from "../entities/BrandGroup";
 import { WarehouseType } from "../entities/WarehouseType";
 import { Warehouse } from "../entities/Warehouse";
+import { AccountGroup } from "../entities/AccountGroup";
 import { WarehouseDwhLog } from "../entities/WarehouseDwhLog";
 import { Segment } from "../entities/Segment";
 import { Position } from "../entities/Position";
@@ -160,6 +161,7 @@ export const entities = [
   BrandGroup,
   WarehouseType,
   Warehouse,
+  AccountGroup,
   WarehouseDwhLog,
   Segment,
   Position,

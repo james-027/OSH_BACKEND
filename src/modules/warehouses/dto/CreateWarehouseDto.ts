@@ -107,6 +107,19 @@ export class CreateWarehouseDto {
   sales_territory_id?: number;
 
   @IsOptional()
+  @IsInt({ message: "Account group ID must be an integer" })
+  @Min(1, { message: "Account group ID must be a positive integer" })
+  account_group_id?: number;
+
+  @IsOptional()
+  @IsInt({ message: "Warehouse group ID must be an integer" })
+  @Min(1, { message: "Warehouse group ID must be a positive integer" })
+  warehouse_group_id?: number;
+
+  @IsOptional()
+  restrict_geofence?: boolean | number;
+
+  @IsOptional()
   @IsNumber({}, { message: "Allowed geofence must be a valid number" })
   allowed_geofence?: number;
 

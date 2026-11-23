@@ -13,6 +13,7 @@ import { Location } from "../../../entities/Location";
 import { Segment } from "../../../entities/Segment";
 import { Profitcenter } from "../../../entities/Profitcenter";
 import { SalesTerritory } from "../../../entities/SalesTerritory";
+import { AccountGroup } from "../../../entities/AccountGroup";
 import { UsersService } from "../../users/services/users.service";
 import { CreateWarehouseDto } from "../dto/CreateWarehouseDto";
 import { UpdateWarehouseDto } from "../dto/UpdateWarehouseDto";
@@ -42,6 +43,7 @@ export class WarehousesService {
     "posAvailability",
     "profitCenter",
     "salesTerritory",
+    "accountGroup",
     "createdBy",
     "updatedBy",
   ];
@@ -63,6 +65,8 @@ export class WarehousesService {
     private profitcentersRepository: Repository<Profitcenter>,
     @InjectRepository(SalesTerritory)
     private salesTerritoriesRepository: Repository<SalesTerritory>,
+    @InjectRepository(AccountGroup)
+    private accountGroupsRepository: Repository<AccountGroup>,
     private usersService: UsersService,
     private userAuditTrailCreateService: UserAuditTrailCreateService,
     private commonUtilitiesService: CommonUtilitiesService,
@@ -78,6 +82,8 @@ export class WarehousesService {
       warehouse_ifs: w.warehouse_ifs,
       warehouse_code: w.warehouse_code,
       warehouse_type_id: w.warehouse_type_id,
+      account_group_id: w.account_group_id ?? null,
+      warehouse_group_id: w.account_group_id ?? null,
       access_key_id: w.access_key_id,
       location_id: w.location_id,
       segment_id: w.segment_id,
@@ -131,6 +137,22 @@ export class WarehousesService {
         w.allowed_geofence !== null && w.allowed_geofence !== undefined
           ? Number(w.allowed_geofence)
           : null,
+      restrict_geofence:
+        w.restrict_geofence !== null && w.restrict_geofence !== undefined
+          ? Boolean(w.restrict_geofence)
+          : false,
+      account_group_name: w.accountGroup
+        ? w.accountGroup.account_group_name
+        : null,
+      account_group_abbr: w.accountGroup
+        ? w.accountGroup.account_group_abbr
+        : null,
+      warehouse_group_name: w.accountGroup
+        ? w.accountGroup.account_group_name
+        : null,
+      warehouse_group_abbr: w.accountGroup
+        ? w.accountGroup.account_group_abbr
+        : null,
       created_user: w.createdBy
         ? `${w.createdBy.first_name} ${w.createdBy.last_name}`
         : null,
@@ -145,6 +167,7 @@ export class WarehousesService {
     accessKeyId?: number,
     userId?: number,
     roleId?: number,
+    account_group_id?: number,
   ): Promise<any[]> {
     const where: any = {
       status_id: STATUS_IDS.ACTIVE,
@@ -152,6 +175,10 @@ export class WarehousesService {
 
     if (warehouse_type_id !== undefined) {
       where.warehouse_type_id = warehouse_type_id;
+    }
+
+    if (account_group_id !== undefined) {
+      where.account_group_id = account_group_id;
     }
 
     if (accessKeyId !== undefined) {
@@ -191,6 +218,7 @@ export class WarehousesService {
     accessKeyId?: number,
     userId?: number,
     roleId?: number,
+    account_group_id?: number,
   ): Promise<any[]> {
     const where: any = {};
     if (warehouse_type_id) {
@@ -198,6 +226,9 @@ export class WarehousesService {
     }
     if (statusId) {
       where.status_id = statusId;
+    }
+    if (account_group_id) {
+      where.account_group_id = account_group_id;
     }
     if (accessKeyId !== undefined) {
       where.access_key_id = accessKeyId;
@@ -257,6 +288,19 @@ export class WarehousesService {
       throw new BadRequestException("segment_id or brand_id is required");
     }
 
+    const accountGroupId =
+      createDto.account_group_id ?? createDto.warehouse_group_id;
+    if (accountGroupId) {
+      const groupExists = await this.accountGroupsRepository.findOne({
+        where: { id: accountGroupId },
+      });
+      if (!groupExists) {
+        throw new BadRequestException(
+          `Account Group with ID ${accountGroupId} not found`,
+        );
+      }
+    }
+
     const newWarehouse = this.warehousesRepository.create({
       ...createDto,
       segment_id: segmentId,
@@ -272,11 +316,17 @@ export class WarehousesService {
           : null,
       profit_center_id: createDto.profit_center_id ?? null,
       sales_territory_id: createDto.sales_territory_id ?? null,
+      account_group_id: accountGroupId ?? null,
       allowed_geofence:
         createDto.allowed_geofence !== undefined &&
         createDto.allowed_geofence !== null
           ? Number(createDto.allowed_geofence)
           : null,
+      restrict_geofence:
+        createDto.restrict_geofence !== undefined &&
+        createDto.restrict_geofence !== null
+          ? Boolean(createDto.restrict_geofence)
+          : false,
       access_key_id: createDto.access_key_id,
       created_by: userId,
       updated_by: userId,
@@ -384,6 +434,27 @@ export class WarehousesService {
         updateDto.allowed_geofence !== null
           ? Number(updateDto.allowed_geofence)
           : null;
+    }
+    if (updateDto.restrict_geofence !== undefined) {
+      updatePayload.restrict_geofence =
+        updateDto.restrict_geofence !== null
+          ? Boolean(updateDto.restrict_geofence)
+          : false;
+    }
+    const accountGroupId =
+      updateDto.account_group_id ?? updateDto.warehouse_group_id;
+    if (accountGroupId !== undefined) {
+      if (accountGroupId !== null) {
+        const groupExists = await this.accountGroupsRepository.findOne({
+          where: { id: accountGroupId },
+        });
+        if (!groupExists) {
+          throw new BadRequestException(
+            `Account Group with ID ${accountGroupId} not found`,
+          );
+        }
+      }
+      updatePayload.account_group_id = accountGroupId;
     }
 
     await this.warehousesRepository.update(id, updatePayload);
@@ -658,6 +729,7 @@ export class WarehousesService {
       segments,
       profitCenters,
       salesTerritories,
+      accountGroups,
     ] = await Promise.all([
       this.warehousesRepository.find(),
       this.warehouseTypesRepository.find(),
@@ -666,6 +738,7 @@ export class WarehousesService {
       this.segmentsRepository.find(),
       this.profitcentersRepository.find(),
       this.salesTerritoriesRepository.find(),
+      this.accountGroupsRepository.find(),
     ]);
 
     const warehouseByIfs = new Map(
@@ -753,6 +826,36 @@ export class WarehousesService {
         salesTerritoryByDesc.set(st.description.trim().toUpperCase(), st);
       }
       salesTerritoryByDesc.set(String(st.id), st);
+    }
+
+    // Map AccountGroup by name, abbr, and id (with access_key prefix support)
+    const accountGroupByNameOrAbbr = new Map<string, AccountGroup>();
+    for (const ag of accountGroups) {
+      if (ag.account_group_name) {
+        accountGroupByNameOrAbbr.set(
+          ag.account_group_name.trim().toUpperCase(),
+          ag,
+        );
+        if (ag.access_key_id) {
+          accountGroupByNameOrAbbr.set(
+            `${ag.access_key_id}:${ag.account_group_name.trim().toUpperCase()}`,
+            ag,
+          );
+        }
+      }
+      if (ag.account_group_abbr) {
+        accountGroupByNameOrAbbr.set(
+          ag.account_group_abbr.trim().toUpperCase(),
+          ag,
+        );
+        if (ag.access_key_id) {
+          accountGroupByNameOrAbbr.set(
+            `${ag.access_key_id}:${ag.account_group_abbr.trim().toUpperCase()}`,
+            ag,
+          );
+        }
+      }
+      accountGroupByNameOrAbbr.set(String(ag.id), ag);
     }
 
     // Map REM Status strictly to the 5 valid values from CustomConstant
@@ -1148,6 +1251,78 @@ export class WarehousesService {
             : null;
       }
 
+      // Validate and resolve Account Group from text (name, abbr, id)
+      let resolvedAccountGroupId: number | null = null;
+      const rawGroup =
+        row.account_group ??
+        row.account_group_id ??
+        row.warehouse_group ??
+        row.warehouse_group_id ??
+        row.group ??
+        row.account_group_name ??
+        row.account_group_abbr;
+      if (
+        rawGroup !== null &&
+        rawGroup !== undefined &&
+        String(rawGroup).trim() !== ""
+      ) {
+        const key = String(rawGroup).trim().toUpperCase();
+        const scopedKey = accessKeyId ? `${accessKeyId}:${key}` : null;
+        const matched =
+          (scopedKey ? accountGroupByNameOrAbbr.get(scopedKey) : null) ||
+          accountGroupByNameOrAbbr.get(key);
+        if (!matched) {
+          const allowedGroups = Array.from(
+            new Set(
+              accountGroups.map(
+                (g) => g.account_group_abbr || g.account_group_name,
+              ),
+            ),
+          ).filter(Boolean);
+          errors.push({
+            row: rowNum,
+            error: `Invalid ACCOUNT GROUP: '${rawGroup}'. Allowed values: ${allowedGroups.slice(0, 20).join(", ")}${allowedGroups.length > 20 ? "..." : ""}`,
+          });
+          continue;
+        }
+        resolvedAccountGroupId = matched.id;
+      } else if (existing) {
+        resolvedAccountGroupId = existing.account_group_id ?? null;
+      }
+
+      // Validate and resolve restrict_geofence
+      let resolvedRestrictGeofence: boolean | null = null;
+      const rawRestrict =
+        row.restrict_geofence ??
+        row.restricted_geofence ??
+        row.restrict_geofencing;
+      if (
+        rawRestrict !== null &&
+        rawRestrict !== undefined &&
+        String(rawRestrict).trim() !== ""
+      ) {
+        const str = String(rawRestrict).trim().toUpperCase();
+        if (["TRUE", "1", "YES", "Y"].includes(str)) {
+          resolvedRestrictGeofence = true;
+        } else if (["FALSE", "0", "NO", "N"].includes(str)) {
+          resolvedRestrictGeofence = false;
+        } else {
+          errors.push({
+            row: rowNum,
+            error: `Invalid RESTRICT GEOFENCE: '${rawRestrict}'. Expected boolean (TRUE/FALSE, YES/NO, 1/0).`,
+          });
+          continue;
+        }
+      } else if (existing) {
+        resolvedRestrictGeofence =
+          existing.restrict_geofence !== null &&
+          existing.restrict_geofence !== undefined
+            ? Boolean(existing.restrict_geofence)
+            : false;
+      } else {
+        resolvedRestrictGeofence = false;
+      }
+
       try {
         let action: "inserted" | "updated";
         let saved: Warehouse;
@@ -1211,6 +1386,12 @@ export class WarehousesService {
           ) {
             existing.allowed_geofence = resolvedAllowedGeofence;
           }
+          if (resolvedAccountGroupId !== undefined) {
+            existing.account_group_id = resolvedAccountGroupId;
+          }
+          if (resolvedRestrictGeofence !== null) {
+            existing.restrict_geofence = resolvedRestrictGeofence;
+          }
           existing.updated_by = userId;
 
           saved = await this.warehousesRepository.save(existing);
@@ -1242,6 +1423,8 @@ export class WarehousesService {
             profit_center_id: resolvedProfitCenterId,
             sales_territory_id: resolvedSalesTerritoryId,
             allowed_geofence: resolvedAllowedGeofence,
+            account_group_id: resolvedAccountGroupId,
+            restrict_geofence: resolvedRestrictGeofence ?? false,
             access_key_id: accessKeyId || 1,
             created_by: userId,
             updated_by: userId,
@@ -1280,6 +1463,9 @@ export class WarehousesService {
         const matchedSalesTerritory = salesTerritories.find(
           (s) => s.id === saved.sales_territory_id,
         );
+        const matchedAccountGroup = accountGroups.find(
+          (g) => g.id === saved.account_group_id,
+        );
 
         success.push({
           id: saved.id,
@@ -1294,6 +1480,16 @@ export class WarehousesService {
           warehouse_type_id: saved.warehouse_type_id,
           warehouse_type_name:
             matchedWarehouseType?.warehouse_type_name || null,
+          account_group_id: saved.account_group_id ?? null,
+          account_group_name:
+            matchedAccountGroup?.account_group_name || null,
+          account_group_abbr:
+            matchedAccountGroup?.account_group_abbr || null,
+          warehouse_group_id: saved.account_group_id ?? null,
+          warehouse_group_name:
+            matchedAccountGroup?.account_group_name || null,
+          warehouse_group_abbr:
+            matchedAccountGroup?.account_group_abbr || null,
           pos_availability_id: saved.pos_availability_id,
           pos_availability_name: matchedPosType?.pos_availability || null,
           start_operation: saved.start_operation,
@@ -1319,6 +1515,11 @@ export class WarehousesService {
             saved.allowed_geofence !== undefined
               ? Number(saved.allowed_geofence)
               : null,
+          restrict_geofence:
+            saved.restrict_geofence !== null &&
+            saved.restrict_geofence !== undefined
+              ? Boolean(saved.restrict_geofence)
+              : false,
           status_id: saved.status_id,
           status_name: STATUS_NAMES[saved.status_id] ?? "Active",
           rem_status_id: saved.rem_status_id,

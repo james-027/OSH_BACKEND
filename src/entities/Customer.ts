@@ -9,6 +9,7 @@ import {
 } from "typeorm";
 
 import { Status } from "./Status";
+import { AccountGroup } from "./AccountGroup";
 
 @Entity("customers")
 export class Customer {
@@ -34,6 +35,21 @@ export class Customer {
     nullable: true,
   })
   customergroup: string;
+
+  @Column({
+    name: "account_group_id",
+    nullable: true,
+  })
+  account_group_id?: number;
+
+  @ManyToOne(() => AccountGroup, (accountGroup) => accountGroup.customers, {
+    eager: false,
+    nullable: true,
+    onDelete: "RESTRICT",
+    onUpdate: "CASCADE",
+  })
+  @JoinColumn({ name: "account_group_id" })
+  accountGroup?: AccountGroup;
 
   @Column({
     name: "tin_id",
