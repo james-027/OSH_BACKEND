@@ -192,11 +192,9 @@ export class AccountGroupsController {
     const excelValidationConfig: ExcelValidationConfig = {
       requiredFields: {
         "ACCOUNT GROUP NAME": { format: "trim" },
+        "ACCOUNT GROUP ABBREVIATION": { format: "trim" },
       },
       optionalFields: {
-        "ACCOUNT GROUP ABBREVIATION": { format: "trim" },
-        ABBREVIATION: { format: "trim" },
-        ABBR: { format: "trim" },
         STATUS: { format: "uppercase-trim" },
       },
     };

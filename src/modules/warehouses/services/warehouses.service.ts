@@ -1005,7 +1005,7 @@ export class WarehousesService {
       }
 
       // Validate and resolve POS Availability from text
-      let resolvedPosAvailabilityId: number | null = null;
+      let resolvedPosAvailabilityId: number | null = 2;
       if (
         row.pos_availability !== null &&
         row.pos_availability !== undefined &&
@@ -1166,7 +1166,7 @@ export class WarehousesService {
 
       // Validate and resolve Profit Center from text (code, name, id)
       let resolvedProfitCenterId: number | null = null;
-      const rawProfitCenter = row.profit_center ?? row.profit_center_id;
+      const rawProfitCenter = row.profit_center;
       if (
         rawProfitCenter !== null &&
         rawProfitCenter !== undefined &&
@@ -1195,7 +1195,7 @@ export class WarehousesService {
 
       // Validate and resolve Sales Territory from text (description, id)
       let resolvedSalesTerritoryId: number | null = null;
-      const rawSalesTerritory = row.sales_territory ?? row.sales_territory_id;
+      const rawSalesTerritory = row.sales_territory;
       if (
         rawSalesTerritory !== null &&
         rawSalesTerritory !== undefined &&
@@ -1244,12 +1244,7 @@ export class WarehousesService {
 
       // Validate and resolve Account Group from text (name, abbr, id)
       let resolvedAccountGroupId: number | null = null;
-      const rawGroup =
-        row.account_group ??
-        row.account_group_id ??
-        row.group ??
-        row.account_group_name ??
-        row.account_group_abbr;
+      const rawGroup = row.account_group;
       if (
         rawGroup !== null &&
         rawGroup !== undefined &&
@@ -1281,10 +1276,7 @@ export class WarehousesService {
 
       // Validate and resolve restrict_geofence
       let resolvedRestrictGeofence: boolean | null = null;
-      const rawRestrict =
-        row.restrict_geofence ??
-        row.restricted_geofence ??
-        row.restrict_geofencing;
+      const rawRestrict = row.restrict_geofence;
       if (
         rawRestrict !== null &&
         rawRestrict !== undefined &&
@@ -1470,10 +1462,8 @@ export class WarehousesService {
           warehouse_type_name:
             matchedWarehouseType?.warehouse_type_name || null,
           account_group_id: saved.account_group_id ?? null,
-          account_group_name:
-            matchedAccountGroup?.account_group_name || null,
-          account_group_abbr:
-            matchedAccountGroup?.account_group_abbr || null,
+          account_group_name: matchedAccountGroup?.account_group_name || null,
+          account_group_abbr: matchedAccountGroup?.account_group_abbr || null,
           pos_availability_id: saved.pos_availability_id,
           pos_availability_name: matchedPosType?.pos_availability || null,
           start_operation: saved.start_operation,

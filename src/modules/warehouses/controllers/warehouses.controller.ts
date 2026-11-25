@@ -175,23 +175,25 @@ export class WarehousesController {
         "STORE NAME": { format: "uppercase-trim" },
         LOCATION: { format: "uppercase-trim" },
         SEGMENT: { format: "uppercase-trim" },
+        "WAREHOUSE TYPE": { format: "uppercase-trim" },
         "START OPERATION DATE": { format: "trim" },
         "START TIME": { format: "trim" },
         "END TIME": { format: "trim" },
       },
       optionalFields: {
-        ADDRESS: { format: "trim", nullable: true },
-        LATITUDE: { format: "number-trim", nullable: true },
-        LONGITUDE: { format: "number-trim", nullable: true },
-        "WAREHOUSE TYPE": { format: "uppercase-trim", nullable: true },
-        STATUS: { format: "uppercase-trim", nullable: true },
-        "REM STATUS": { format: "uppercase-trim", nullable: true },
         "POS AVAILABILITY": { format: "uppercase-trim", nullable: true },
-        ALLOWANCE: { format: "number-trim", nullable: true },
-        "END OPERATION DATE": { format: "trim", nullable: true },
         "PROFIT CENTER": { format: "uppercase-trim", nullable: true },
         "SALES TERRITORY": { format: "uppercase-trim", nullable: true },
+        "ACCOUNT GROUP": { format: "uppercase-trim", nullable: true },
+        ALLOWANCE: { format: "number-trim", nullable: true },
+        LATITUDE: { format: "number-trim", nullable: true },
+        LONGITUDE: { format: "number-trim", nullable: true },
+        "RESTRICT GEOFENCE": { format: "uppercase-trim", nullable: true },
         "ALLOWED GEOFENCE": { format: "number-trim", nullable: true },
+        "END OPERATION DATE": { format: "trim", nullable: true },
+        ADDRESS: { format: "trim", nullable: true },
+        STATUS: { format: "uppercase-trim", nullable: true },
+        "REM STATUS": { format: "uppercase-trim", nullable: true },
       },
     };
 
@@ -204,109 +206,20 @@ export class WarehousesController {
       if (!row["LOCATION"] && row["LOCATION NAME"]) {
         row["LOCATION"] = row["LOCATION NAME"];
       }
-      if (!row["LOCATION"] && row["LOCATION ID"]) {
-        row["LOCATION"] = row["LOCATION ID"];
-      }
       if (!row["SEGMENT"] && row["SEGMENT NAME"]) {
         row["SEGMENT"] = row["SEGMENT NAME"];
-      }
-      if (!row["SEGMENT"] && row["SEGMENT ID"]) {
-        row["SEGMENT"] = row["SEGMENT ID"];
-      }
-      if (!row["SEGMENT"] && row["BRAND"]) {
-        row["SEGMENT"] = row["BRAND"];
-      }
-      if (!row["SEGMENT"] && row["BRAND NAME"]) {
-        row["SEGMENT"] = row["BRAND NAME"];
-      }
-      if (!row["SEGMENT"] && row["BRAND ID"]) {
-        row["SEGMENT"] = row["BRAND ID"];
-      }
-      if (!row["WAREHOUSE TYPE"] && row["STORE TYPE"]) {
-        row["WAREHOUSE TYPE"] = row["STORE TYPE"];
-      }
-      if (!row["WAREHOUSE TYPE"] && row["WAREHOUSE TYPE ID"]) {
-        row["WAREHOUSE TYPE"] = row["WAREHOUSE TYPE ID"];
-      }
-      if (!row["REM STATUS"] && row["REM STATUS ID"]) {
-        row["REM STATUS"] = row["REM STATUS ID"];
-      }
-      if (!row["POS AVAILABILITY"] && row["POS AVAILABILITY ID"]) {
-        row["POS AVAILABILITY"] = row["POS AVAILABILITY ID"];
       }
       if (!row["START OPERATION DATE"] && row["START OPERATION"]) {
         row["START OPERATION DATE"] = row["START OPERATION"];
       }
-      if (!row["START OPERATION DATE"] && row["START_OPERATION"]) {
-        row["START OPERATION DATE"] = row["START_OPERATION"];
-      }
       if (!row["END OPERATION DATE"] && row["END OPERATION"]) {
         row["END OPERATION DATE"] = row["END OPERATION"];
       }
-      if (!row["END OPERATION DATE"] && row["END_OPERATION"]) {
-        row["END OPERATION DATE"] = row["END_OPERATION"];
-      }
-      if (!row["START TIME"] && row["STARTING TIME"]) {
-        row["START TIME"] = row["STARTING TIME"];
-      }
-      if (!row["START TIME"] && row["START_TIME"]) {
-        row["START TIME"] = row["START_TIME"];
-      }
-      if (!row["START TIME"] && row["STARTING_TIME"]) {
-        row["START TIME"] = row["STARTING_TIME"];
-      }
-      if (!row["END TIME"] && row["ENDING TIME"]) {
-        row["END TIME"] = row["ENDING TIME"];
-      }
-      if (!row["END TIME"] && row["END_TIME"]) {
-        row["END TIME"] = row["END_TIME"];
-      }
-      if (!row["END TIME"] && row["ENDING_TIME"]) {
-        row["END TIME"] = row["ENDING_TIME"];
-      }
-      if (!row["PROFIT CENTER"] && row["PROFIT CENTER CODE"]) {
-        row["PROFIT CENTER"] = row["PROFIT CENTER CODE"];
-      }
-      if (!row["PROFIT CENTER"] && row["PROFIT CENTER NAME"]) {
-        row["PROFIT CENTER"] = row["PROFIT CENTER NAME"];
-      }
-      if (!row["PROFIT CENTER"] && row["PROFIT CENTER ID"]) {
-        row["PROFIT CENTER"] = row["PROFIT CENTER ID"];
-      }
-      if (!row["PROFIT CENTER"] && row["PROFIT_CENTER"]) {
-        row["PROFIT CENTER"] = row["PROFIT_CENTER"];
-      }
-      if (!row["PROFIT CENTER"] && row["PROFIT_CENTER_ID"]) {
-        row["PROFIT CENTER"] = row["PROFIT_CENTER_ID"];
-      }
-      if (!row["PROFIT CENTER"] && row["PROFITCENTER"]) {
-        row["PROFIT CENTER"] = row["PROFITCENTER"];
-      }
-
       if (!row["SALES TERRITORY"] && row["SALES TERRITORY NAME"]) {
         row["SALES TERRITORY"] = row["SALES TERRITORY NAME"];
       }
-      if (!row["SALES TERRITORY"] && row["SALES TERRITORY DESCRIPTION"]) {
-        row["SALES TERRITORY"] = row["SALES TERRITORY DESCRIPTION"];
-      }
-      if (!row["SALES TERRITORY"] && row["SALES TERRITORY ID"]) {
-        row["SALES TERRITORY"] = row["SALES TERRITORY ID"];
-      }
-      if (!row["SALES TERRITORY"] && row["SALES_TERRITORY"]) {
-        row["SALES TERRITORY"] = row["SALES_TERRITORY"];
-      }
-      if (!row["SALES TERRITORY"] && row["SALES_TERRITORY_ID"]) {
-        row["SALES TERRITORY"] = row["SALES_TERRITORY_ID"];
-      }
-      if (!row["SALES TERRITORY"] && row["TERRITORY"]) {
-        row["SALES TERRITORY"] = row["TERRITORY"];
-      }
-
-      if (!row["ALLOWED GEOFENCE"] && row["ALLOWED_GEOFENCE"]) {
-        row["ALLOWED GEOFENCE"] = row["ALLOWED_GEOFENCE"];
-      }
-      if (!row["ALLOWED GEOFENCE"] && row["GEOFENCE"]) {
-        row["ALLOWED GEOFENCE"] = row["GEOFENCE"];
+      if (!row["ACCOUNT GROUP"] && row["ACCOUNT GROUP NAME"]) {
+        row["ACCOUNT GROUP"] = row["ACCOUNT GROUP NAME"];
       }
 
       const formattedRow = validateAndFormatExcelRow(
@@ -344,11 +257,17 @@ export class WarehousesController {
         ending_time: formattedRow["END TIME"] || null,
         profit_center: formattedRow["PROFIT CENTER"] || null,
         sales_territory: formattedRow["SALES TERRITORY"] || null,
+        account_group: formattedRow["ACCOUNT GROUP"] || null,
         allowed_geofence:
           formattedRow["ALLOWED GEOFENCE"] !== null &&
           formattedRow["ALLOWED GEOFENCE"] !== undefined &&
           formattedRow["ALLOWED GEOFENCE"] !== ""
             ? Number(formattedRow["ALLOWED GEOFENCE"])
+            : null,
+        restrict_geofence:
+          formattedRow["RESTRICT GEOFENCE"] !== null &&
+          formattedRow["RESTRICT GEOFENCE"] !== undefined
+            ? formattedRow["RESTRICT GEOFENCE"]
             : null,
         __rowNum__: idx + 2,
       };
