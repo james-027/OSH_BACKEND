@@ -51,7 +51,12 @@ export class WarehousesController {
   @Get("/stores")
   @CacheCustom(buildWarehouseKey, CACHE_TTL.COUNTS)
   @RequirePermissions({
-    module: ["TAKE OUT STORES", "BPLUS STORES"],
+    module: [
+      "TAKE OUT STORES",
+      "BPLUS STORES",
+      "CG WAREHOUSES",
+      "IBG WAREHOUSES",
+    ],
     action: "DATA ACCESS",
   })
   async findAll(@Request() req) {
@@ -82,7 +87,12 @@ export class WarehousesController {
 
   @Get("/stores/:warehouse_type_id")
   @RequirePermissions({
-    module: ["TAKE OUT STORES", "BPLUS STORES"],
+    module: [
+      "TAKE OUT STORES",
+      "BPLUS STORES",
+      "CG WAREHOUSES",
+      "IBG WAREHOUSES",
+    ],
     action: "DATA ACCESS",
   })
   async findAllByType(

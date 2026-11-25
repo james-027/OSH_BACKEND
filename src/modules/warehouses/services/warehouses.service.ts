@@ -178,7 +178,7 @@ export class WarehousesService {
       where.access_key_id = accessKeyId;
     }
 
-    if (userId && roleId) {
+    if (userId && roleId && accessKeyId !== undefined) {
       const [allowedLocationIds, allowedWarehouseIds] = await Promise.all([
         this.commonUtilitiesService.getUserAllowedLocationIds(
           userId,
