@@ -31,7 +31,7 @@ import {
   DAYS_FACTOR_RATE,
   BILLING_TYPE_IDS,
   BILLING_TYPE_ABBRS,
-  MODULE_NAMES
+  MODULE_NAMES,
 } from "src/constants/customConstants";
 import { ActionLogsService } from "src/modules/actions/services/action-logs.service";
 import { Warehouse } from "src/entities/Warehouse";
@@ -58,7 +58,7 @@ import { SssConfigs } from "src/entities/SssConfig";
 import { TimeKeepingConfig } from "src/entities/TimeKeepingConfig";
 import { CommonUtilitiesService } from "../../../services/common-utilities.service";
 import { SignatoryDetailService } from "../../../modules/signatory-details/services/signatory-details.service";
-
+import { roundMoney } from "src/utils/math.utils";
 
 @Injectable()
 export class StaffSchedulingService {
@@ -646,7 +646,9 @@ export class StaffSchedulingService {
             // SCHEDULE DATE / WORKING DAY
             // ========================================================
 
-            const scheduleDate = dayjs(createScheduleDto.schedule_date).format("YYYY-MM-DD",);
+            const scheduleDate = dayjs(createScheduleDto.schedule_date).format(
+              "YYYY-MM-DD",
+            );
             const calendarHoliday = await transactionalEntityManager.findOne(
               CalendarHoliday,
               {
@@ -661,7 +663,6 @@ export class StaffSchedulingService {
               ? calendarHoliday.working_day_id
               : WORKING_DAY_IDS.REGULAR_DAY;
 
-            
             // ========================================================
             // PROCESS EACH LOCATION
             // ========================================================
@@ -1357,19 +1358,19 @@ export class StaffSchedulingService {
             const scheduleDate = updateScheduleDto.schedule_date
               ? updateScheduleDto.schedule_date.substring(0, 10)
               : dayjs(existingHeader.schedule_date).format("YYYY-MM-DD");
-              const scheduleDateValue = new Date(`${scheduleDate}T00:00:00`);
-              const calendarHoliday = await transactionalEntityManager.findOne(
-                CalendarHoliday,
-                {
-                  where: {
-                    holiday_date: scheduleDate,
-                    status_id: STATUS_IDS.ACTIVE,
-                  },
+            const scheduleDateValue = new Date(`${scheduleDate}T00:00:00`);
+            const calendarHoliday = await transactionalEntityManager.findOne(
+              CalendarHoliday,
+              {
+                where: {
+                  holiday_date: scheduleDate,
+                  status_id: STATUS_IDS.ACTIVE,
                 },
-              );
-              const workingDay = calendarHoliday
-                ? calendarHoliday.working_day_id
-                : WORKING_DAY_IDS.REGULAR_DAY;
+              },
+            );
+            const workingDay = calendarHoliday
+              ? calendarHoliday.working_day_id
+              : WORKING_DAY_IDS.REGULAR_DAY;
 
             existingHeader.schedule_date = scheduleDateValue;
             existingHeader.entry_no = details.length;
@@ -2921,7 +2922,10 @@ export class StaffSchedulingService {
         );
 
         if (time_in && time_out) {
-          const durationMinutes = dayjs(time_out).diff(dayjs(time_in), "minute");
+          const durationMinutes = dayjs(time_out).diff(
+            dayjs(time_in),
+            "minute",
+          );
 
           const hasCompleteBreak = !!breakStart && !!breakEnd;
 
@@ -3282,19 +3286,17 @@ export class StaffSchedulingService {
       details: locationDetails,
     } of detailsByLocationAndDate.values()) {
       try {
-
         const calendarHoliday = await this.calendarHolidayRepository.findOne({
-        where: {
-          holiday_date: new Date(`${scheduleDate}T00:00:00`),
-          status_id: STATUS_IDS.ACTIVE,
+          where: {
+            holiday_date: new Date(`${scheduleDate}T00:00:00`),
+            status_id: STATUS_IDS.ACTIVE,
+          },
+        });
 
-        },
-      });
+        const workingDay = calendarHoliday
+          ? calendarHoliday.working_day_id
+          : WORKING_DAY_IDS.REGULAR_DAY;
 
-      const workingDay = calendarHoliday
-        ? calendarHoliday.working_day_id
-        : WORKING_DAY_IDS.REGULAR_DAY;
-  
         const existingHeaders = await this.scheduleHeaderRepository
           .createQueryBuilder("header")
           .leftJoinAndSelect("header.details", "detail")
@@ -3406,8 +3408,7 @@ export class StaffSchedulingService {
 
         // Include details from every matching header when checking duplicates.
         const allExistingDetails = matchingHeaders.reduce(
-          (all: ScheduleDetail[], header) =>
-            all.concat(header.details || []),
+          (all: ScheduleDetail[], header) => all.concat(header.details || []),
           [],
         );
 
@@ -3469,10 +3470,7 @@ export class StaffSchedulingService {
           if (incomingDwsNo) {
             const dwsMatch = existingDwsNoMap.get(incomingDwsNo);
 
-            if (
-              dwsMatch &&
-              Number(dwsMatch.staff_id) === staffId
-            ) {
+            if (dwsMatch && Number(dwsMatch.staff_id) === staffId) {
               existingDetail = dwsMatch;
             }
           }
@@ -3488,7 +3486,7 @@ export class StaffSchedulingService {
               ? await this.actualLogsDetailRepository.findOne({
                   where: {
                     id: existingDetail.actual_logs_detail_id,
-                    status_id: STATUS_IDS.ACTIVE
+                    status_id: STATUS_IDS.ACTIVE,
                   },
                 })
               : null;
@@ -3900,10 +3898,13 @@ export class StaffSchedulingService {
     locationIds?: number[],
     vendorIds?: number[],
     billingTypeId?: number,
-  ): Promise<{ data: any[]; totals: any; signatories:any[] }> {
+  ): Promise<{ data: any[]; totals: any; signatories: any[] }> {
     try {
-
-    const signatories = await this.signatoryDetailService.findBySignatoreeByModule(MODULE_NAMES.BILLING_REPORT,accessKeyId);
+      const signatories =
+        await this.signatoryDetailService.findBySignatoreeByModule(
+          MODULE_NAMES.BILLING_REPORT,
+          accessKeyId,
+        );
 
       const query = this.payrollDetailRepository
         .createQueryBuilder("payrollDetail")
@@ -3960,11 +3961,60 @@ export class StaffSchedulingService {
         );
       }
       query
-        .orderBy("payrollDetail.schedule_date", "ASC")
-        .addOrderBy("warehouse.warehouse_name", "ASC")
-        .addOrderBy("payrollDetail.location_id", "ASC")
-        .addOrderBy("payrollDetail.id", "ASC");
+      .orderBy("warehouse.warehouse_name", "ASC")
+      .addOrderBy("payrollDetail.schedule_date", "ASC")
+      .addOrderBy("payrollDetail.location_id", "ASC")
+      .addOrderBy("payrollDetail.id", "ASC");
       const payrollDetails = await query.getMany();
+
+      // Calculate number of days using date_from and date_to.
+      const getDateOnly = (date: any): string | null => {
+        if (!date) return null;
+        return String(date).substring(0, 10);
+      };
+
+      let numberOfDays = 1;
+
+      const effectiveDateFrom = getDateOnly(dateFrom);
+      const effectiveDateTo = getDateOnly(dateTo);
+
+      if (effectiveDateFrom && effectiveDateTo) {
+        const from = new Date(`${effectiveDateFrom}T00:00:00Z`).getTime();
+        const to = new Date(`${effectiveDateTo}T00:00:00Z`).getTime();
+
+        numberOfDays = Math.max(
+          1,
+          Math.floor((to - from) / (1000 * 60 * 60 * 24)) + 1,
+        );
+      }
+
+      // Count unique duties per warehouse.
+      const warehouseDutyMap = new Map<number, Set<string>>();
+
+      for (const detail of payrollDetails) {
+        const warehouseId = Number(detail.warehouse_id ?? 0);
+
+        if (!warehouseDutyMap.has(warehouseId)) {
+          warehouseDutyMap.set(warehouseId, new Set<string>());
+        }
+
+        const dutyKey = detail.schedule_detail_id
+          ? `schedule-${detail.schedule_detail_id}`
+          : `staff-${detail.staff_id}-${getDateOnly(detail.schedule_date)}`;
+
+        warehouseDutyMap.get(warehouseId)!.add(dutyKey);
+      }
+
+      // Calculate average daily duty count per warehouse.
+      const warehouseDailyDutyMap = new Map<number, number>();
+
+      for (const [warehouseId, duties] of warehouseDutyMap.entries()) {
+        warehouseDailyDutyMap.set(
+          warehouseId,
+          Number((duties.size / numberOfDays).toFixed(2)),
+        );
+      }
+
       const toNumber = (value: any): number => {
         const number = Number(value);
         return Number.isFinite(number) ? number : 0;
@@ -4026,11 +4076,9 @@ export class StaffSchedulingService {
         premium_night_tax: "0.00",
         premium_night_miscellaneous: "0.00",
         premium_night_billing: "0.00",
-
-
       };
       if (!payrollDetails.length) {
-        return { data: [], totals: emptyTotals,signatories };
+        return { data: [], totals: emptyTotals, signatories };
       }
       /* * Group by staff. * Each staff row contains the accumulated values of all * payroll details belonging to that staff. */ const groupedDetails =
         new Map<number, typeof payrollDetails>();
@@ -4101,12 +4149,12 @@ export class StaffSchedulingService {
             cash_bond: 0,
             miscellaneous_income: 0,
             total_billing: 0,
-            premium_night_cash_bond:0,
-            premium_night_vat:0,
-            premium_night_tax:0,
-            premium_night_miscellaneous:0,
-            premium_night_asf:0,
-            premium_night_billing:0,
+            premium_night_cash_bond: 0,
+            premium_night_vat: 0,
+            premium_night_tax: 0,
+            premium_night_miscellaneous: 0,
+            premium_night_asf: 0,
+            premium_night_billing: 0,
             _seenShifts: new Set<string>(),
           });
         }
@@ -4190,298 +4238,345 @@ export class StaffSchedulingService {
         summary.tax += toNumber(detail.tax);
         summary.net_of_tax += toNumber(detail.net_of_tax);
         summary.cash_bond += toNumber(detail.cash_bond);
-        summary.miscellaneous_income += toNumber(detail.miscellaneous_income);
+        // summary.miscellaneous_income += toNumber(detail.miscellaneous_income);
         summary.total_billing += toNumber(detail.total_billing);
         summary.premium_night_cash_bond += toNumber(detail.prem_night_bond);
         summary.premium_night_vat += toNumber(detail.prem_night_vat);
         summary.premium_night_asf += toNumber(detail.prem_night_asf);
         summary.premium_night_tax += toNumber(detail.prem_night_tax);
-        summary.premium_night_miscellaneous += toNumber(detail.prem_night_miscellaneous);
-        summary.premium_night_billing += toNumber(detail.prem_night_total_billing);
-
-
+        summary.premium_night_miscellaneous += toNumber(
+          detail.prem_night_miscellaneous,
+        );
+        summary.premium_night_billing += toNumber(
+          detail.prem_night_total_billing,
+        );
       }
-      /* * Build one row per staff. */ const data = Array.from(
-        groupedDetails.entries(),
-      ).map(([staffId, details]) => {
-        const detail = details[0];
-        const staffSummary = staffSummaryMap.get(staffId);
-        const effectiveBillingTypeId =
-          detail.billing_type_id ??
-          detail.payrollHeader?.billing_type_id ??
-          null;
-        const billingAbbr = effectiveBillingTypeId
-          ? BILLING_TYPE_ABBRS[
-              effectiveBillingTypeId as keyof typeof BILLING_TYPE_ABBRS
-            ] || "ALL"
-          : "ALL";
-        return {
-          id: detail.id,
-          payroll_header_id: detail.payroll_header_id,
-          billing_type_id: effectiveBillingTypeId,
-          billing_type_abbr: billingAbbr,
-          schedule_detail_id: detail.schedule_detail_id,
-          schedule_date: detail.schedule_date,
-          staff_id: staffId,
-          staff_code: detail.staff_code ?? null,
-          manual_staff_code: detail.staff?.old_dws_code ?? null,
-          staff_name: detail.staff
-            ? `${detail.staff.first_name ?? ""} ${detail.staff.last_name ?? ""}`.trim()
-            : null,
-          salary_rate: toFixed(detail.salary_rate),
-          hour_rate: toFixed(detail.hour_rate),
-          vendor_id: detail.vendor_id,
-          location_id: detail.location_id,
-          warehouse_id: detail.warehouse_id,
-          warehouse_ifs: detail.warehouse?.warehouse_ifs ?? null,
-          vendor_name: detail.vendor?.service_provider_name ?? null,
-          service_provider_code: detail.vendor?.service_provider_code ?? null,
-          vendor_code: detail.vendor?.vendor_code ?? null,
-          duty_start_time: detail.duty_start_time,
-          duty_end_time: detail.duty_end_time,
-          planned_duty_start_time: detail.planned_duty_start_time,
-          planned_duty_end_time: detail.planned_duty_end_time,
-          just_time_in: detail.just_time_in,
-          overtime_in: detail.overtime_in,
-          overtime_out: detail.overtime_out,
-          just_time_out: detail.just_time_out,
-          just_break_out: detail.just_break_out,
-          just_break_in: detail.just_break_in,
-          actual_time_in: detail.actual_time_in,
-          actual_time_out: detail.actual_time_out,
-          actual_break_in: detail.actual_break_in,
-          actual_break_out: detail.actual_break_out,
-          add_ot: detail.add_ot,
-          is_not_for_premium_pay: Boolean(detail.is_not_for_premium_pay),
-          working_day_id: detail.working_day_id,
-          status_id: detail.status_id,
-          attendance_status_id: detail.attendance_status_id,
-          created_by: detail.created_by,
-          updated_by: detail.updated_by,
-          just_remarks: detail.just_remarks,
-          payroll_remarks: detail.payroll_remarks,
-          salary_rate_effectivity: detail.salary_rate_effectivity,
-          regular: toFixed(staffSummary.regular),
-          overtime: toFixed(staffSummary.overtime),
-          twh: toFixed(staffSummary.twh),
-          break: toFixed(staffSummary.break),
-          regular_day: toFixed(staffSummary.regular_day),
-          special_holiday: toFixed(staffSummary.special_holiday),
-          regular_holiday: toFixed(staffSummary.regular_holiday),
-          rest_day: toFixed(staffSummary.rest_day),
-          total_day_work: toFixed(staffSummary.total_day_work),
-          ot_regular_day: toFixed(staffSummary.ot_regular_day),
-          ot_special_holiday: toFixed(staffSummary.ot_special_holiday),
-          ot_regular_holiday: toFixed(staffSummary.ot_regular_holiday),
-          ot_rest_day: toFixed(staffSummary.ot_rest_day),
-          total_ot_day_work: toFixed(staffSummary.total_ot_day_work),
-          /* * REGULAR AMOUNTS */ regular_amount: toFixed(
-            staffSummary.regular_amount,
-          ),
-          rest_day_amount: toFixed(staffSummary.rest_day_amount),
-          special_holiday_amount: toFixed(staffSummary.special_holiday_amount),
-          regular_holiday_amount: toFixed(staffSummary.regular_holiday_amount),
-          regular_holiday_off_amount: toFixed(
-            staffSummary.regular_holiday_off_amount,
-          ),
-          rd_regular_holiday_amount: toFixed(
-            staffSummary.rd_regular_holiday_amount,
-          ),
-          rd_special_holiday_amount: toFixed(
-            staffSummary.rd_special_holiday_amount,
-          ),
-          regular_day_amount: toFixed(staffSummary.regular_day_amount),
-          /* * OT AMOUNTS */ ot_regular_amount: toFixed(
-            staffSummary.ot_regular_amount,
-          ),
-          ot_rest_day_amount: toFixed(staffSummary.ot_rest_day_amount),
-          ot_special_holiday_amount: toFixed(
-            staffSummary.ot_special_holiday_amount,
-          ),
-          ot_regular_holiday_amount: toFixed(
-            staffSummary.ot_regular_holiday_amount,
-          ),
-          ot_rd_regular_holiday_amount: toFixed(
-            staffSummary.ot_rd_regular_holiday_amount,
-          ),
-          ot_rd_special_holiday_amount: toFixed(
-            staffSummary.ot_rd_special_holiday_amount,
-          ),
-          /* * ALL OT AMOUNTS COMBINED */ overtime_amount: toFixed(
-            staffSummary.overtime_amount,
-          ),
-          /* * PAYROLL */ gross_pay: toFixed(staffSummary.gross_pay),
-          total_night_shift: toFixed(staffSummary.night_shift),
-          total_night_shift_amount: toFixed(staffSummary.night_shift_amount),
-          thirteen_month_pay: toFixed(staffSummary.thirteen_month_pay),
-          sss_share: toFixed(staffSummary.sss_share),
-          pag_ibig_share: toFixed(staffSummary.pag_ibig_share),
-          phil_health_share: toFixed(staffSummary.phil_health_share),
-          total_govt_share: toFixed(staffSummary.total_govt_share),
-          total_payroll: toFixed(staffSummary.total_payroll),
-          asf: toFixed(staffSummary.asf),
-          total_asf: toFixed(staffSummary.total_asf),
-          allowance: toFixed(staffSummary.allowance),
-          total_allowance: toFixed(staffSummary.total_allowance),
-          vat: toFixed(staffSummary.vat),
-          total_with_vat: toFixed(staffSummary.total_with_vat),
-          tax: toFixed(staffSummary.tax),
-          net_of_tax: toFixed(staffSummary.net_of_tax),
-          cash_bond: toFixed(staffSummary.cash_bond),
-          premium_night_cash_bond: toFixed(staffSummary.premium_night_cash_bond),
-          premium_night_asf: toFixed(staffSummary.premium_night_asf),
-          premium_night_miscellaneous: toFixed(staffSummary.premium_night_miscellaneous),
-          premium_night_vat: toFixed(staffSummary.premium_night_vat),
-          premium_night_tax: toFixed(staffSummary.premium_night_tax),
-          premium_night_billing: toFixed(staffSummary.premium_night_billing),
 
-          miscellaneous_income: toFixed(staffSummary.miscellaneous_income),
-          total_billing: toFixed(staffSummary.total_billing),
-          regular_hours: detail.regular_hours,
-          overtime_hours: detail.overtime_hours,
-          twh_hours: detail.twh_hours,
-          break_hours: detail.break_hours,
-          night_shift: toFixed(staffSummary.night_shift),
-          night_shift_amount: toFixed(staffSummary.night_shift_amount),
-          /* * LOOKUP NAMES */ status_name: detail.status?.status_name ?? null,
-          location_name: detail.location?.location_name ?? null,
-          warehouse_name: detail.warehouse?.warehouse_name ?? null,
-          warehouse_code: detail.warehouse?.warehouse_code ?? null,
-          service_provider_name: detail.vendor?.service_provider_name ?? null,
-          working_day_name: detail.workingDays?.description ?? null,
-          /* * PAYROLL HEADER */ payroll_header: detail.payrollHeader
-            ? {
-                id: detail.payrollHeader.id,
-                payroll_date_from: detail.payrollHeader.payroll_date_from,
-                payroll_date_to: detail.payrollHeader.payroll_date_to,
-                reason: detail.payrollHeader.reason,
-                remarks: detail.payrollHeader.remarks,
-                payroll_invoice: detail.payrollHeader.payroll_invoice,
-                created_by: detail.payrollHeader.created_by,
-                updated_by: detail.payrollHeader.updated_by,
-                access_key_id: detail.payrollHeader.access_key_id,
-                status_id: detail.payrollHeader.status_id,
-                created_at: detail.payrollHeader.created_at,
-                modified_at: detail.payrollHeader.modified_at,
-                cron_computed: detail.payrollHeader.cron_computed,
-                total_gross_pay: toFixed(detail.payrollHeader.total_gross_pay),
-                total_regular_day: toFixed(
-                  detail.payrollHeader.total_regular_day,
-                ),
-                total_special_holiday: toFixed(
-                  detail.payrollHeader.total_special_holiday,
-                ),
-                total_regular_holiday: toFixed(
-                  detail.payrollHeader.total_regular_holiday,
-                ),
-                total_rest_day: toFixed(detail.payrollHeader.total_rest_day),
-                total_day_work: toFixed(detail.payrollHeader.total_day_work),
-                total_ot_regular_day: toFixed(
-                  detail.payrollHeader.total_ot_regular_day,
-                ),
-                total_ot_special_holiday: toFixed(
-                  detail.payrollHeader.total_ot_special_holiday,
-                ),
-                total_ot_regular_holiday: toFixed(
-                  detail.payrollHeader.total_ot_regular_holiday,
-                ),
-                total_ot_rest_day: toFixed(
-                  detail.payrollHeader.total_ot_rest_day,
-                ),
-                total_ot_day_work: toFixed(
-                  detail.payrollHeader.total_ot_day_work,
-                ),
-                /* * HEADER AMOUNTS */ total_regular_amount: toFixed(
-                  detail.payrollHeader.total_regular_amount,
-                ),
-                total_regular_day_amount: toFixed(
-                  detail.payrollHeader.total_regular_day_amount,
-                ),
-                total_rest_day_amount: toFixed(
-                  detail.payrollHeader.total_rest_day_amount,
-                ),
-                total_special_holiday_amount: toFixed(
-                  detail.payrollHeader.total_special_holiday_amount,
-                ),
-                total_regular_holiday_amount: toFixed(
-                  detail.payrollHeader.total_regular_holiday_amount,
-                ),
-                total_regular_holiday_off_amount: toFixed(
-                  detail.payrollHeader.total_regular_holiday_off_amount,
-                ),
-                total_rd_regular_holiday_amount: toFixed(
-                  detail.payrollHeader.total_rd_regular_holiday_amount,
-                ),
-                total_rd_special_holiday_amount: toFixed(
-                  detail.payrollHeader.total_rd_special_holiday_amount,
-                ),
-                total_ot_regular_amount: toFixed(
-                  detail.payrollHeader.total_ot_regular_amount,
-                ),
-                total_ot_rest_day_amount: toFixed(
-                  detail.payrollHeader.total_ot_rest_day_amount,
-                ),
-                total_ot_special_holiday_amount: toFixed(
-                  detail.payrollHeader.total_ot_special_holiday_amount,
-                ),
-                total_ot_regular_holiday_amount: toFixed(
-                  detail.payrollHeader.total_ot_regular_holiday_amount,
-                ),
-                total_ot_rd_regular_holiday_amount: toFixed(
-                  detail.payrollHeader.total_ot_rd_regular_holiday_amount,
-                ),
-                total_ot_rd_special_holiday_amount: toFixed(
-                  detail.payrollHeader.total_ot_rd_special_holiday_amount,
-                ),
-                total_overtime_amount: toFixed(
-                  detail.payrollHeader.total_overtime_amount,
-                ),
-                /* * HEADER PAYROLL */ total_thirteen_month_pay: toFixed(
-                  detail.payrollHeader.total_thirteen_month_pay,
-                ),
-                total_sss_share: toFixed(detail.payrollHeader.total_sss_share),
-                total_pag_ibig_share: toFixed(
-                  detail.payrollHeader.total_pag_ibig_share,
-                ),
-                total_phil_health_share: toFixed(
-                  detail.payrollHeader.total_phil_health_share,
-                ),
-                total_govt_share: toFixed(
-                  detail.payrollHeader.total_govt_share,
-                ),
-                total_payroll: toFixed(detail.payrollHeader.total_payroll),
-                total_asf: toFixed(detail.payrollHeader.total_asf),
-                total_allowance: toFixed(detail.payrollHeader.total_allowance),
-                total_vat: toFixed(detail.payrollHeader.total_vat),
-                total_with_vat: toFixed(detail.payrollHeader.total_with_vat),
-                total_tax: toFixed(detail.payrollHeader.total_tax),
-                total_net_of_tax: toFixed(
-                  detail.payrollHeader.total_net_of_tax,
-                ),
-                total_cash_bond: toFixed(detail.payrollHeader.total_cash_bond),
-                total_premium_night_cash_bond: toFixed(detail.payrollHeader.total_premium_night_bond),
-                total_premium_night_asf: toFixed(detail.payrollHeader.total_premium_night_asf),
-                total_premium_night_vat: toFixed(detail.payrollHeader.total_premium_night_vat),
-                total_premium_night_tax: toFixed(detail.payrollHeader.total_premium_night_tax),
-                total_premium_night_miscellaneous: toFixed(detail.payrollHeader.total_premium_night_miscellaneous),
-                total_premium_night_billing: toFixed(detail.payrollHeader.total_premium_night_billing),
+      for (const summary of staffSummaryMap.values()) {
+        const cashBondEnabled = summary.cash_bond > 0;
 
+        const miscellaneousIncome = cashBondEnabled ? 75 : 0;
 
-                total_miscellaneous_income: toFixed(
-                  detail.payrollHeader.total_miscellaneous_income,
-                ),
-                total_billing: toFixed(detail.payrollHeader.total_billing),
-                status_name: detail.payrollHeader.status?.status_name ?? null,
-                created_by_name: detail.payrollHeader.createdBy
-                  ? `${detail.payrollHeader.createdBy.first_name ?? ""} ${detail.payrollHeader.createdBy.last_name ?? ""}`.trim()
-                  : null,
-                updated_by_name: detail.payrollHeader.updatedBy
-                  ? `${detail.payrollHeader.updatedBy.first_name ?? ""} ${detail.payrollHeader.updatedBy.last_name ?? ""}`.trim()
-                  : null,
-              }
-            : null,
-        };
-      });
+        summary.miscellaneous_income = miscellaneousIncome;
+
+        // Deduct miscellaneous only once from regular total billing.
+        summary.total_billing = roundMoney(
+          summary.total_billing - miscellaneousIncome,
+        );
+      }
+      /* * Build one row per staff. */
+      const data = Array.from(groupedDetails.entries()).map(
+        ([staffId, details]) => {
+          const detail = details[0];
+          const staffSummary = staffSummaryMap.get(staffId);
+          const effectiveBillingTypeId =
+            detail.billing_type_id ??
+            detail.payrollHeader?.billing_type_id ??
+            null;
+          const billingAbbr = effectiveBillingTypeId
+            ? BILLING_TYPE_ABBRS[
+                effectiveBillingTypeId as keyof typeof BILLING_TYPE_ABBRS
+              ] || "ALL"
+            : "ALL";
+          return {
+            id: detail.id,
+            payroll_header_id: detail.payroll_header_id,
+            billing_type_id: effectiveBillingTypeId,
+            billing_type_abbr: billingAbbr,
+            schedule_detail_id: detail.schedule_detail_id,
+            schedule_date: detail.schedule_date,
+            staff_id: staffId,
+            staff_code: detail.staff_code ?? null,
+            manual_staff_code: detail.staff?.old_dws_code ?? null,
+            staff_name: detail.staff
+              ? `${detail.staff.first_name ?? ""} ${detail.staff.last_name ?? ""}`.trim()
+              : null,
+            salary_rate: toFixed(detail.salary_rate),
+            hour_rate: toFixed(detail.hour_rate),
+            vendor_id: detail.vendor_id,
+            location_id: detail.location_id,
+            warehouse_id: detail.warehouse_id,
+            daily_duty_count: toFixed(
+              warehouseDailyDutyMap.get(detail.warehouse_id ?? 0) ?? 0,
+            ),
+            warehouse_ifs: detail.warehouse?.warehouse_ifs ?? null,
+            vendor_name: detail.vendor?.service_provider_name ?? null,
+            service_provider_code: detail.vendor?.service_provider_code ?? null,
+            vendor_code: detail.vendor?.vendor_code ?? null,
+            duty_start_time: detail.duty_start_time,
+            duty_end_time: detail.duty_end_time,
+            planned_duty_start_time: detail.planned_duty_start_time,
+            planned_duty_end_time: detail.planned_duty_end_time,
+            just_time_in: detail.just_time_in,
+            overtime_in: detail.overtime_in,
+            overtime_out: detail.overtime_out,
+            just_time_out: detail.just_time_out,
+            just_break_out: detail.just_break_out,
+            just_break_in: detail.just_break_in,
+            actual_time_in: detail.actual_time_in,
+            actual_time_out: detail.actual_time_out,
+            actual_break_in: detail.actual_break_in,
+            actual_break_out: detail.actual_break_out,
+            add_ot: detail.add_ot,
+            is_not_for_premium_pay: Boolean(detail.is_not_for_premium_pay),
+            working_day_id: detail.working_day_id,
+            status_id: detail.status_id,
+            attendance_status_id: detail.attendance_status_id,
+            created_by: detail.created_by,
+            updated_by: detail.updated_by,
+            just_remarks: detail.just_remarks,
+            payroll_remarks: detail.payroll_remarks,
+            salary_rate_effectivity: detail.salary_rate_effectivity,
+            regular: toFixed(staffSummary.regular),
+            overtime: toFixed(staffSummary.overtime),
+            twh: toFixed(staffSummary.twh),
+            break: toFixed(staffSummary.break),
+            regular_day: toFixed(staffSummary.regular_day),
+            special_holiday: toFixed(staffSummary.special_holiday),
+            regular_holiday: toFixed(staffSummary.regular_holiday),
+            rest_day: toFixed(staffSummary.rest_day),
+            total_day_work: toFixed(staffSummary.total_day_work),
+            ot_regular_day: toFixed(staffSummary.ot_regular_day),
+            ot_special_holiday: toFixed(staffSummary.ot_special_holiday),
+            ot_regular_holiday: toFixed(staffSummary.ot_regular_holiday),
+            ot_rest_day: toFixed(staffSummary.ot_rest_day),
+            total_ot_day_work: toFixed(staffSummary.total_ot_day_work),
+            /* * REGULAR AMOUNTS */ regular_amount: toFixed(
+              staffSummary.regular_amount,
+            ),
+            rest_day_amount: toFixed(staffSummary.rest_day_amount),
+            special_holiday_amount: toFixed(
+              staffSummary.special_holiday_amount,
+            ),
+            regular_holiday_amount: toFixed(
+              staffSummary.regular_holiday_amount,
+            ),
+            regular_holiday_off_amount: toFixed(
+              staffSummary.regular_holiday_off_amount,
+            ),
+            rd_regular_holiday_amount: toFixed(
+              staffSummary.rd_regular_holiday_amount,
+            ),
+            rd_special_holiday_amount: toFixed(
+              staffSummary.rd_special_holiday_amount,
+            ),
+            regular_day_amount: toFixed(staffSummary.regular_day_amount),
+            /* * OT AMOUNTS */ ot_regular_amount: toFixed(
+              staffSummary.ot_regular_amount,
+            ),
+            ot_rest_day_amount: toFixed(staffSummary.ot_rest_day_amount),
+            ot_special_holiday_amount: toFixed(
+              staffSummary.ot_special_holiday_amount,
+            ),
+            ot_regular_holiday_amount: toFixed(
+              staffSummary.ot_regular_holiday_amount,
+            ),
+            ot_rd_regular_holiday_amount: toFixed(
+              staffSummary.ot_rd_regular_holiday_amount,
+            ),
+            ot_rd_special_holiday_amount: toFixed(
+              staffSummary.ot_rd_special_holiday_amount,
+            ),
+            /* * ALL OT AMOUNTS COMBINED */ overtime_amount: toFixed(
+              staffSummary.overtime_amount,
+            ),
+            /* * PAYROLL */ gross_pay: toFixed(staffSummary.gross_pay),
+            total_night_shift: toFixed(staffSummary.night_shift),
+            total_night_shift_amount: toFixed(staffSummary.night_shift_amount),
+            thirteen_month_pay: toFixed(staffSummary.thirteen_month_pay),
+            sss_share: toFixed(staffSummary.sss_share),
+            pag_ibig_share: toFixed(staffSummary.pag_ibig_share),
+            phil_health_share: toFixed(staffSummary.phil_health_share),
+            total_govt_share: toFixed(staffSummary.total_govt_share),
+            total_payroll: toFixed(staffSummary.total_payroll),
+            asf: toFixed(staffSummary.asf),
+            total_asf: toFixed(staffSummary.total_asf),
+            allowance: toFixed(staffSummary.allowance),
+            total_allowance: toFixed(staffSummary.total_allowance),
+            vat: toFixed(staffSummary.vat),
+            total_with_vat: toFixed(staffSummary.total_with_vat),
+            tax: toFixed(staffSummary.tax),
+            net_of_tax: toFixed(staffSummary.net_of_tax),
+            cash_bond: toFixed(staffSummary.cash_bond),
+            premium_night_cash_bond: toFixed(
+              staffSummary.premium_night_cash_bond,
+            ),
+            premium_night_asf: toFixed(staffSummary.premium_night_asf),
+            premium_night_miscellaneous: toFixed(
+              staffSummary.premium_night_miscellaneous,
+            ),
+            premium_night_vat: toFixed(staffSummary.premium_night_vat),
+            premium_night_tax: toFixed(staffSummary.premium_night_tax),
+            premium_night_billing: toFixed(staffSummary.premium_night_billing),
+
+            miscellaneous_income: toFixed(staffSummary.miscellaneous_income),
+            total_billing: toFixed(staffSummary.total_billing),
+            regular_hours: detail.regular_hours,
+            overtime_hours: detail.overtime_hours,
+            twh_hours: detail.twh_hours,
+            break_hours: detail.break_hours,
+            night_shift: toFixed(staffSummary.night_shift),
+            night_shift_amount: toFixed(staffSummary.night_shift_amount),
+            /* * LOOKUP NAMES */ status_name:
+              detail.status?.status_name ?? null,
+            location_name: detail.location?.location_name ?? null,
+            warehouse_name: detail.warehouse?.warehouse_name ?? null,
+            warehouse_code: detail.warehouse?.warehouse_code ?? null,
+            service_provider_name: detail.vendor?.service_provider_name ?? null,
+            working_day_name: detail.workingDays?.description ?? null,
+            /* * PAYROLL HEADER */ payroll_header: detail.payrollHeader
+              ? {
+                  id: detail.payrollHeader.id,
+                  payroll_date_from: detail.payrollHeader.payroll_date_from,
+                  payroll_date_to: detail.payrollHeader.payroll_date_to,
+                  reason: detail.payrollHeader.reason,
+                  remarks: detail.payrollHeader.remarks,
+                  payroll_invoice: detail.payrollHeader.payroll_invoice,
+                  created_by: detail.payrollHeader.created_by,
+                  updated_by: detail.payrollHeader.updated_by,
+                  access_key_id: detail.payrollHeader.access_key_id,
+                  status_id: detail.payrollHeader.status_id,
+                  created_at: detail.payrollHeader.created_at,
+                  modified_at: detail.payrollHeader.modified_at,
+                  cron_computed: detail.payrollHeader.cron_computed,
+                  total_gross_pay: toFixed(
+                    detail.payrollHeader.total_gross_pay,
+                  ),
+                  total_regular_day: toFixed(
+                    detail.payrollHeader.total_regular_day,
+                  ),
+                  total_special_holiday: toFixed(
+                    detail.payrollHeader.total_special_holiday,
+                  ),
+                  total_regular_holiday: toFixed(
+                    detail.payrollHeader.total_regular_holiday,
+                  ),
+                  total_rest_day: toFixed(detail.payrollHeader.total_rest_day),
+                  total_day_work: toFixed(detail.payrollHeader.total_day_work),
+                  total_ot_regular_day: toFixed(
+                    detail.payrollHeader.total_ot_regular_day,
+                  ),
+                  total_ot_special_holiday: toFixed(
+                    detail.payrollHeader.total_ot_special_holiday,
+                  ),
+                  total_ot_regular_holiday: toFixed(
+                    detail.payrollHeader.total_ot_regular_holiday,
+                  ),
+                  total_ot_rest_day: toFixed(
+                    detail.payrollHeader.total_ot_rest_day,
+                  ),
+                  total_ot_day_work: toFixed(
+                    detail.payrollHeader.total_ot_day_work,
+                  ),
+                  /* * HEADER AMOUNTS */ total_regular_amount: toFixed(
+                    detail.payrollHeader.total_regular_amount,
+                  ),
+                  total_regular_day_amount: toFixed(
+                    detail.payrollHeader.total_regular_day_amount,
+                  ),
+                  total_rest_day_amount: toFixed(
+                    detail.payrollHeader.total_rest_day_amount,
+                  ),
+                  total_special_holiday_amount: toFixed(
+                    detail.payrollHeader.total_special_holiday_amount,
+                  ),
+                  total_regular_holiday_amount: toFixed(
+                    detail.payrollHeader.total_regular_holiday_amount,
+                  ),
+                  total_regular_holiday_off_amount: toFixed(
+                    detail.payrollHeader.total_regular_holiday_off_amount,
+                  ),
+                  total_rd_regular_holiday_amount: toFixed(
+                    detail.payrollHeader.total_rd_regular_holiday_amount,
+                  ),
+                  total_rd_special_holiday_amount: toFixed(
+                    detail.payrollHeader.total_rd_special_holiday_amount,
+                  ),
+                  total_ot_regular_amount: toFixed(
+                    detail.payrollHeader.total_ot_regular_amount,
+                  ),
+                  total_ot_rest_day_amount: toFixed(
+                    detail.payrollHeader.total_ot_rest_day_amount,
+                  ),
+                  total_ot_special_holiday_amount: toFixed(
+                    detail.payrollHeader.total_ot_special_holiday_amount,
+                  ),
+                  total_ot_regular_holiday_amount: toFixed(
+                    detail.payrollHeader.total_ot_regular_holiday_amount,
+                  ),
+                  total_ot_rd_regular_holiday_amount: toFixed(
+                    detail.payrollHeader.total_ot_rd_regular_holiday_amount,
+                  ),
+                  total_ot_rd_special_holiday_amount: toFixed(
+                    detail.payrollHeader.total_ot_rd_special_holiday_amount,
+                  ),
+                  total_overtime_amount: toFixed(
+                    detail.payrollHeader.total_overtime_amount,
+                  ),
+                  /* * HEADER PAYROLL */ total_thirteen_month_pay: toFixed(
+                    detail.payrollHeader.total_thirteen_month_pay,
+                  ),
+                  total_sss_share: toFixed(
+                    detail.payrollHeader.total_sss_share,
+                  ),
+                  total_pag_ibig_share: toFixed(
+                    detail.payrollHeader.total_pag_ibig_share,
+                  ),
+                  total_phil_health_share: toFixed(
+                    detail.payrollHeader.total_phil_health_share,
+                  ),
+                  total_govt_share: toFixed(
+                    detail.payrollHeader.total_govt_share,
+                  ),
+                  total_payroll: toFixed(detail.payrollHeader.total_payroll),
+                  total_asf: toFixed(detail.payrollHeader.total_asf),
+                  total_allowance: toFixed(
+                    detail.payrollHeader.total_allowance,
+                  ),
+                  total_vat: toFixed(detail.payrollHeader.total_vat),
+                  total_with_vat: toFixed(detail.payrollHeader.total_with_vat),
+                  total_tax: toFixed(detail.payrollHeader.total_tax),
+                  total_net_of_tax: toFixed(
+                    detail.payrollHeader.total_net_of_tax,
+                  ),
+                  total_cash_bond: toFixed(
+                    detail.payrollHeader.total_cash_bond,
+                  ),
+                  total_premium_night_cash_bond: toFixed(
+                    detail.payrollHeader.total_premium_night_bond,
+                  ),
+                  total_premium_night_asf: toFixed(
+                    detail.payrollHeader.total_premium_night_asf,
+                  ),
+                  total_premium_night_vat: toFixed(
+                    detail.payrollHeader.total_premium_night_vat,
+                  ),
+                  total_premium_night_tax: toFixed(
+                    detail.payrollHeader.total_premium_night_tax,
+                  ),
+                  total_premium_night_miscellaneous: toFixed(
+                    detail.payrollHeader.total_premium_night_miscellaneous,
+                  ),
+                  total_premium_night_billing: toFixed(
+                    detail.payrollHeader.total_premium_night_billing,
+                  ),
+
+                  total_miscellaneous_income: toFixed(
+                    detail.payrollHeader.total_miscellaneous_income,
+                  ),
+                  total_billing: toFixed(detail.payrollHeader.total_billing),
+                  status_name: detail.payrollHeader.status?.status_name ?? null,
+                  created_by_name: detail.payrollHeader.createdBy
+                    ? `${detail.payrollHeader.createdBy.first_name ?? ""} ${detail.payrollHeader.createdBy.last_name ?? ""}`.trim()
+                    : null,
+                  updated_by_name: detail.payrollHeader.updatedBy
+                    ? `${detail.payrollHeader.updatedBy.first_name ?? ""} ${detail.payrollHeader.updatedBy.last_name ?? ""}`.trim()
+                    : null,
+                }
+              : null,
+          };
+        },
+      );
       /* * Grand totals */ const grandTotalsAcc = Array.from(
         staffSummaryMap.values(),
       ).reduce(
@@ -4531,26 +4626,30 @@ export class StaffSchedulingService {
         tax: toFixed(grandTotalsAcc.tax),
         net_of_tax: toFixed(grandTotalsAcc.net_of_tax),
         cash_bond: toFixed(grandTotalsAcc.cash_bond),
-        premium_night_cash_bond: toFixed(grandTotalsAcc.premium_night_cash_bond),
+        premium_night_cash_bond: toFixed(
+          grandTotalsAcc.premium_night_cash_bond,
+        ),
         premium_night_asf: toFixed(grandTotalsAcc.premium_night_asf),
         premium_night_vat: toFixed(grandTotalsAcc.premium_night_vat),
-        premium_night_miscellaneous: toFixed(grandTotalsAcc.premium_night_miscellaneous),
+        premium_night_miscellaneous: toFixed(
+          grandTotalsAcc.premium_night_miscellaneous,
+        ),
         premium_night_tax: toFixed(grandTotalsAcc.premium_night_tax),
         premium_night_billing: toFixed(grandTotalsAcc.premium_night_billing),
         miscellaneous_income: toFixed(grandTotalsAcc.miscellaneous_income),
         total_billing: toFixed(grandTotalsAcc.total_billing),
         gross_employees_expense: toFixed(
-        grandTotalsAcc.gross_pay +
-        grandTotalsAcc.thirteen_month_pay +
-        grandTotalsAcc.sss_share +
-        grandTotalsAcc.phil_health_share +
-        grandTotalsAcc.pag_ibig_share +
-        grandTotalsAcc.asf +
-        grandTotalsAcc.allowance +
-        grandTotalsAcc.vat
-      ),
+          grandTotalsAcc.gross_pay +
+            grandTotalsAcc.thirteen_month_pay +
+            grandTotalsAcc.sss_share +
+            grandTotalsAcc.phil_health_share +
+            grandTotalsAcc.pag_ibig_share +
+            grandTotalsAcc.asf +
+            grandTotalsAcc.allowance +
+            grandTotalsAcc.vat,
+        ),
       };
-      return { data, totals,signatories };
+      return { data, totals, signatories };
     } catch (error) {
       console.error("Failed to fetch staff payroll report:", error);
       throw new Error(
