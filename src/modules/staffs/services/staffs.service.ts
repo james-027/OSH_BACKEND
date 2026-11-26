@@ -3110,19 +3110,39 @@ export class StaffsService {
           );
         }
 
-        const warehouseName = String(row["New Store"]).trim();
+        const warehouseName = row["New Store"]
+          ? String(row["New Store"]).trim()
+          : null;
 
-        const warehouse = await this.warehouseRepository.findOne({
-          where: {
-            warehouse_name: warehouseName,
-            status_id: STATUS_IDS.ACTIVE,
-          },
-        });
+        const warehouseIfs = row["BOS Code"]
+          ? String(row["BOS Code"]).trim()
+          : null;
+
+        let warehouse = null;
+
+        // PRIORITIZE STORE CODE
+        if (warehouseIfs) {
+          warehouse = await this.warehouseRepository.findOne({
+            where: {
+              warehouse_ifs: warehouseIfs,
+              status_id: STATUS_IDS.ACTIVE,
+            },
+          });
+        } else if (warehouseName) {
+          warehouse = await this.warehouseRepository.findOne({
+            where: {
+              warehouse_name: warehouseName,
+              status_id: STATUS_IDS.ACTIVE,
+            },
+          });
+        }
 
         if (!warehouse) {
           errors.push({
             row: i + 2,
-            error: `Warehouse '${row["New Store"]}' not found`,
+            error: warehouseIfs
+              ? `Warehouse with BOS Code '${warehouseIfs}' not found`
+              : `Warehouse '${warehouseName}' not found`,
           });
           continue;
         }
