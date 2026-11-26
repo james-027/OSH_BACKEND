@@ -86,13 +86,9 @@ export class MainAccountGroupsController {
     ],
     action: ["ADD", "POST"],
   })
-  async create(
-    @Body() createDto: CreateMainAccountGroupDto,
-    @Request() req,
-  ) {
+  async create(@Body() createDto: CreateMainAccountGroupDto, @Request() req) {
     const userId = req.user.id;
-    const accessKeyId =
-      createDto.access_key_id || req.user?.current_access_key;
+    const accessKeyId = createDto.access_key_id || req.user?.current_access_key;
     return this.mainAccountGroupsService.create(createDto, userId, accessKeyId);
   }
 
@@ -112,8 +108,7 @@ export class MainAccountGroupsController {
     @Request() req,
   ) {
     const userId = req.user.id;
-    const accessKeyId =
-      updateDto.access_key_id || req.user?.current_access_key;
+    const accessKeyId = updateDto.access_key_id || req.user?.current_access_key;
     return this.mainAccountGroupsService.update(
       id,
       updateDto,
@@ -151,10 +146,7 @@ export class MainAccountGroupsController {
     ],
     action: ["ACTIVATE", "EDIT"],
   })
-  async activateStatus(
-    @Param("id", ParseIntPipe) id: number,
-    @Request() req,
-  ) {
+  async activateStatus(@Param("id", ParseIntPipe) id: number, @Request() req) {
     const userId = req.user.id;
     const accessKeyId = req.user?.current_access_key;
     const group = await this.mainAccountGroupsService.findOne(id, accessKeyId);
@@ -234,10 +226,7 @@ export class MainAccountGroupsController {
       limits: { fileSize: FILE_SIZE_LIMITS.EXCEL_8MB },
     }),
   )
-  async uploadExcel(
-    @UploadedFile() file: Express.Multer.File,
-    @Request() req,
-  ) {
+  async uploadExcel(@UploadedFile() file: Express.Multer.File, @Request() req) {
     if (!file) {
       throw new BadRequestException("No file uploaded or invalid file type.");
     }
@@ -253,11 +242,9 @@ export class MainAccountGroupsController {
     const excelValidationConfig: ExcelValidationConfig = {
       requiredFields: {
         "MAIN ACCOUNT GROUP NAME": { format: "trim" },
+        "MAIN ACCOUNT GROUP ABBREVIATION": { format: "trim" },
       },
       optionalFields: {
-        "MAIN ACCOUNT GROUP ABBREVIATION": { format: "trim" },
-        ABBREVIATION: { format: "trim" },
-        ABBR: { format: "trim" },
         STATUS: { format: "uppercase-trim" },
       },
     };
@@ -277,10 +264,7 @@ export class MainAccountGroupsController {
       return {
         main_account_group_name: formattedRow["MAIN ACCOUNT GROUP NAME"],
         main_account_group_abbr:
-          formattedRow["MAIN ACCOUNT GROUP ABBREVIATION"] ||
-          formattedRow["ABBREVIATION"] ||
-          formattedRow["ABBR"] ||
-          null,
+          formattedRow["MAIN ACCOUNT GROUP ABBREVIATION"] || null,
         status,
         __rowNum__: idx + 2,
       };
