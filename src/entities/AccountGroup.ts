@@ -14,6 +14,7 @@ import { User } from "./User";
 import { AccessKey } from "./AccessKey";
 import { Warehouse } from "./Warehouse";
 import { Customer } from "./Customer";
+import { MainAccountGroup } from "./MainAccountGroup";
 
 @Entity("account_groups")
 @Unique("UQ_account_group_name_access_key", [
@@ -35,6 +36,9 @@ export class AccountGroup {
 
   @Column({ nullable: true })
   access_key_id: number;
+
+  @Column({ nullable: true })
+  main_account_group_id?: number;
 
   @CreateDateColumn({ type: "timestamp" })
   created_at: Date;
@@ -63,6 +67,14 @@ export class AccountGroup {
   @ManyToOne(() => AccessKey, { eager: false })
   @JoinColumn({ name: "access_key_id" })
   accessKey: AccessKey;
+
+  @ManyToOne(
+    () => MainAccountGroup,
+    (mainAccountGroup) => mainAccountGroup.accountGroups,
+    { eager: false, nullable: true },
+  )
+  @JoinColumn({ name: "main_account_group_id" })
+  mainAccountGroup?: MainAccountGroup;
 
   @OneToMany(() => Warehouse, (warehouse) => warehouse.accountGroup)
   warehouses!: Warehouse[];

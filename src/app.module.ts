@@ -52,6 +52,7 @@ import { AuditFormDetailsModule } from "./modules/audit-form-details/audit-form-
 import { SegmentsModule } from "./modules/segments/segments.module";
 import { PositionsModule } from "./modules/positions/positions.module";
 import { AccountGroupsModule } from "./modules/account-groups/account-groups.module";
+import { MainAccountGroupsModule } from "./modules/main-account-groups/main-account-groups.module";
 import { TransactionsModule } from "./modules/transactions/transactions.module";
 import { NotificationsModule } from "./modules/notifications/notifications.module";
 import { ReportsModule } from "./modules/reports/reports.module";
@@ -218,6 +219,7 @@ import { SignatoryDetailModule } from "./modules/signatory-details/signatory-det
     SegmentsModule,
     PositionsModule,
     AccountGroupsModule,
+    MainAccountGroupsModule,
     TransactionsModule,
     NotificationsModule,
     ReportsModule,

@@ -3,6 +3,7 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 import { AccountGroupsController } from "./controllers/account-groups.controller";
 import { AccountGroupsService } from "./services/account-groups.service";
 import { AccountGroup } from "../../entities/AccountGroup";
+import { MainAccountGroup } from "../../entities/MainAccountGroup";
 import { UsersModule } from "../users/users.module";
 import { UserAuditTrailCreateService } from "src/modules/users/services/user-audit-trail-create.service";
 import { UserAuditTrail } from "src/entities/UserAuditTrail";
@@ -16,6 +17,7 @@ import { SSEModule } from "../sse/sse.module";
   imports: [
     TypeOrmModule.forFeature([
       AccountGroup,
+      MainAccountGroup,
       UserAuditTrail,
       UserPermissions,
       AppModule,

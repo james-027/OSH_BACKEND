@@ -50,10 +50,21 @@ export class AccountGroupsController {
     module: ["ACCOUNT GROUPS", "TAKE OUT STORES", "BPLUS STORES"],
     action: "DATA ACCESS",
   })
-  async findAll(@Request() req, @Query("status_id") statusId?: string) {
+  async findAll(
+    @Request() req,
+    @Query("status_id") statusId?: string,
+    @Query("main_account_group_id") mainAccountGroupId?: string,
+  ) {
     const accessKeyId = req.user?.current_access_key;
     const parsedStatusId = statusId ? parseInt(statusId, 10) : undefined;
-    return this.accountGroupsService.findAll(accessKeyId, parsedStatusId);
+    const parsedMainAccountGroupId = mainAccountGroupId
+      ? parseInt(mainAccountGroupId, 10)
+      : undefined;
+    return this.accountGroupsService.findAll(
+      accessKeyId,
+      parsedStatusId,
+      parsedMainAccountGroupId,
+    );
   }
 
   @Get(":id")
@@ -196,6 +207,8 @@ export class AccountGroupsController {
       },
       optionalFields: {
         STATUS: { format: "uppercase-trim" },
+        "MAIN ACCOUNT GROUP": { format: "trim" },
+        "MAIN ACCOUNT GROUP ID": { format: "trim" },
       },
     };
 
@@ -217,6 +230,10 @@ export class AccountGroupsController {
           formattedRow["ACCOUNT GROUP ABBREVIATION"] ||
           formattedRow["ABBREVIATION"] ||
           formattedRow["ABBR"] ||
+          null,
+        main_account_group:
+          formattedRow["MAIN ACCOUNT GROUP"] ||
+          formattedRow["MAIN ACCOUNT GROUP ID"] ||
           null,
         status,
         __rowNum__: idx + 2,

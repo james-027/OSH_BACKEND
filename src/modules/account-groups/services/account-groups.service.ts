@@ -6,6 +6,7 @@ import {
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository, In } from "typeorm";
 import { AccountGroup } from "src/entities/AccountGroup";
+import { MainAccountGroup } from "src/entities/MainAccountGroup";
 import { UsersService } from "src/modules/users/services/users.service";
 import { CreateAccountGroupDto } from "../dto/CreateAccountGroupDto";
 import { UpdateAccountGroupDto } from "../dto/UpdateAccountGroupDto";
@@ -21,11 +22,14 @@ export class AccountGroupsService {
     "createdBy",
     "updatedBy",
     "accessKey",
+    "mainAccountGroup",
   ];
 
   constructor(
     @InjectRepository(AccountGroup)
     private accountGroupsRepository: Repository<AccountGroup>,
+    @InjectRepository(MainAccountGroup)
+    private mainAccountGroupsRepository: Repository<MainAccountGroup>,
     private usersService: UsersService,
     private auditTrailService: UserAuditTrailCreateService,
     private sseEventEmitter: SSEEventEmitterHelper,
@@ -40,6 +44,13 @@ export class AccountGroupsService {
       status_name: ag.status ? ag.status.status_name : STATUS_NAMES[ag.status_id] ?? null,
       access_key_id: ag.access_key_id,
       access_key_name: ag.accessKey ? ag.accessKey.access_key_name : null,
+      main_account_group_id: ag.main_account_group_id ?? null,
+      main_account_group_name: ag.mainAccountGroup
+        ? ag.mainAccountGroup.main_account_group_name
+        : null,
+      main_account_group_abbr: ag.mainAccountGroup
+        ? ag.mainAccountGroup.main_account_group_abbr
+        : null,
       created_at: ag.created_at,
       created_by: ag.created_by,
       updated_by: ag.updated_by,
@@ -53,13 +64,20 @@ export class AccountGroupsService {
     };
   }
 
-  async findAll(accessKeyId?: number, statusId?: number): Promise<any[]> {
+  async findAll(
+    accessKeyId?: number,
+    statusId?: number,
+    mainAccountGroupId?: number,
+  ): Promise<any[]> {
     const where: any = {};
     if (accessKeyId !== undefined) {
       where.access_key_id = accessKeyId;
     }
     if (statusId !== undefined) {
       where.status_id = statusId;
+    }
+    if (mainAccountGroupId !== undefined) {
+      where.main_account_group_id = mainAccountGroupId;
     }
 
     const groups = await this.accountGroupsRepository.find({
@@ -110,6 +128,22 @@ export class AccountGroupsService {
       );
     }
 
+    if (createDto.main_account_group_id) {
+      const mainGroupExists = await this.mainAccountGroupsRepository.findOne({
+        where: {
+          id: createDto.main_account_group_id,
+          ...(resolvedAccessKeyId
+            ? { access_key_id: resolvedAccessKeyId }
+            : {}),
+        },
+      });
+      if (!mainGroupExists) {
+        throw new BadRequestException(
+          `Main Account Group with ID ${createDto.main_account_group_id} not found for this access key.`,
+        );
+      }
+    }
+
     const newGroup = this.accountGroupsRepository.create({
       account_group_name: createDto.account_group_name.trim(),
       account_group_abbr: createDto.account_group_abbr
@@ -117,6 +151,7 @@ export class AccountGroupsService {
         : null,
       status_id: createDto.status_id ?? STATUS_IDS.ACTIVE,
       access_key_id: resolvedAccessKeyId as any,
+      main_account_group_id: createDto.main_account_group_id ?? null,
       created_by: userId,
       updated_by: userId,
     });
@@ -198,6 +233,24 @@ export class AccountGroupsService {
     }
     if (updateDto.access_key_id !== undefined) {
       updatePayload.access_key_id = updateDto.access_key_id;
+    }
+    if (updateDto.main_account_group_id !== undefined) {
+      if (updateDto.main_account_group_id !== null) {
+        const mainGroupExists = await this.mainAccountGroupsRepository.findOne({
+          where: {
+            id: updateDto.main_account_group_id,
+            ...(resolvedAccessKeyId
+              ? { access_key_id: resolvedAccessKeyId }
+              : {}),
+          },
+        });
+        if (!mainGroupExists) {
+          throw new BadRequestException(
+            `Main Account Group with ID ${updateDto.main_account_group_id} not found for this access key.`,
+          );
+        }
+      }
+      updatePayload.main_account_group_id = updateDto.main_account_group_id;
     }
 
     await this.accountGroupsRepository.update(id, updatePayload);
@@ -395,9 +448,10 @@ export class AccountGroupsService {
       whereCondition.access_key_id = accessKeyId;
     }
 
-    const existingGroups = await this.accountGroupsRepository.find({
-      where: whereCondition,
-    });
+    const [existingGroups, existingMainGroups] = await Promise.all([
+      this.accountGroupsRepository.find({ where: whereCondition }),
+      this.mainAccountGroupsRepository.find({ where: whereCondition }),
+    ]);
 
     const groupByNormalizedName = new Map<string, AccountGroup>();
     for (const g of existingGroups) {
@@ -407,6 +461,23 @@ export class AccountGroupsService {
           g,
         );
       }
+    }
+
+    const mainGroupByKey = new Map<string, MainAccountGroup>();
+    for (const mg of existingMainGroups) {
+      if (mg.main_account_group_name) {
+        mainGroupByKey.set(
+          mg.main_account_group_name.trim().toUpperCase(),
+          mg,
+        );
+      }
+      if (mg.main_account_group_abbr) {
+        mainGroupByKey.set(
+          mg.main_account_group_abbr.trim().toUpperCase(),
+          mg,
+        );
+      }
+      mainGroupByKey.set(String(mg.id), mg);
     }
 
     let inserted_count = 0;
@@ -459,6 +530,38 @@ export class AccountGroupsService {
         }
       }
 
+      // Main Account Group resolution (optional)
+      let resolvedMainAccountGroupId: number | null | undefined = undefined;
+      const rawMainGroup =
+        row.main_account_group ??
+        row.main_account_group_id ??
+        row.main_account_group_name ??
+        row.main_account_group_abbr;
+      if (
+        rawMainGroup !== undefined &&
+        rawMainGroup !== null &&
+        String(rawMainGroup).trim() !== ""
+      ) {
+        const matchedMainGroup = mainGroupByKey.get(
+          String(rawMainGroup).trim().toUpperCase(),
+        );
+        if (!matchedMainGroup) {
+          const allowedMainGroups = Array.from(
+            new Set(
+              existingMainGroups.map(
+                (mg) => mg.main_account_group_abbr || mg.main_account_group_name,
+              ),
+            ),
+          ).filter(Boolean);
+          errors.push({
+            row: rowNum,
+            error: `Invalid MAIN ACCOUNT GROUP: '${rawMainGroup}'. Allowed values: ${allowedMainGroups.slice(0, 20).join(", ")}${allowedMainGroups.length > 20 ? "..." : ""}`,
+          });
+          continue;
+        }
+        resolvedMainAccountGroupId = matchedMainGroup.id;
+      }
+
       const existing = groupByNormalizedName.get(nameKey);
 
       try {
@@ -468,6 +571,9 @@ export class AccountGroupsService {
         if (existing) {
           if (abbrTrimmed !== null) {
             existing.account_group_abbr = abbrTrimmed;
+          }
+          if (resolvedMainAccountGroupId !== undefined) {
+            existing.main_account_group_id = resolvedMainAccountGroupId;
           }
           existing.status_id = status_id;
           existing.updated_by = userId;
@@ -482,6 +588,7 @@ export class AccountGroupsService {
             account_group_abbr: abbrTrimmed,
             status_id,
             access_key_id: accessKeyId || (1 as any),
+            main_account_group_id: resolvedMainAccountGroupId ?? null,
             created_by: userId,
             updated_by: userId,
           });
@@ -494,10 +601,19 @@ export class AccountGroupsService {
           groupByNormalizedName.set(saved.account_group_name.trim().toUpperCase(), saved);
         }
 
+        const matchedMain = existingMainGroups.find(
+          (mg) => mg.id === saved.main_account_group_id,
+        );
+
         success.push({
           id: saved.id,
           account_group_name: saved.account_group_name,
           account_group_abbr: saved.account_group_abbr,
+          main_account_group_id: saved.main_account_group_id ?? null,
+          main_account_group_name:
+            matchedMain?.main_account_group_name || null,
+          main_account_group_abbr:
+            matchedMain?.main_account_group_abbr || null,
           status_id: saved.status_id,
           status_name: saved.status_id === STATUS_IDS.ACTIVE ? "Active" : "Inactive",
           action,

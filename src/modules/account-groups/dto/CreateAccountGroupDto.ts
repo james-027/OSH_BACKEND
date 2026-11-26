@@ -30,4 +30,9 @@ export class CreateAccountGroupDto {
   @IsInt({ message: "Access key ID must be an integer" })
   @Min(1, { message: "Access key ID must be a positive integer" })
   access_key_id?: number;
+
+  @IsOptional()
+  @IsInt({ message: "Main account group ID must be an integer" })
+  @Min(1, { message: "Main account group ID must be a positive integer" })
+  main_account_group_id?: number;
 }
