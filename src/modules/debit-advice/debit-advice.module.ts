@@ -29,6 +29,7 @@ import { EmailNotificationMatrixModule } from "../email-notification-matrix/emai
 import { EmailQueueModule } from "../email-queue/email-queue.module";
 import { Supplier } from "src/entities/Supplier";
 import { GLAccounts } from "src/entities/GLAccounts";
+import { PostingPeriodService } from "./services/posting-period.service";
 // This is the main module file for the debit advice feature. It imports the necessary entities, controllers, and services related to debit advice.
 @Module({
   imports: [
@@ -63,6 +64,7 @@ import { GLAccounts } from "src/entities/GLAccounts";
     ResponseMapperService,
     ActionLogsService,
     OSHJVService,
+    PostingPeriodService,
     ApprovalMatrixService,
     ApprovalLogsService,
   ],

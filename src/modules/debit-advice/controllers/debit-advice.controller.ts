@@ -37,6 +37,7 @@ import { CreateDebitAdviceDto } from "../dto/CreateDebitAdviceDto";
 import { UpdateDebitAdviceDto } from "../dto/UpdateDebitAdviceDto";
 import { OSHJVService } from "../services/jv-creation.service";
 import { attachmentFileFilter } from "./attachment/file-filters";
+import { PostingPeriodService } from "../services/posting-period.service";
 import multer from "multer";
 import { join } from 'path';
 import { Response } from 'express';
@@ -48,6 +49,7 @@ export class DebitAdviceController {
   constructor(
     private readonly debitAdviceService: DebitAdviceService,
     private readonly oshjvService: OSHJVService,
+    private readonly postingPeriodService: PostingPeriodService,
     ) { }
   @Get()
   @RequirePermissions({
@@ -112,6 +114,40 @@ export class DebitAdviceController {
         @Body() payload: any) {
     const userId = req.user.id;
     return this.oshjvService.postToOSHJV(payload, userId);
+  }
+
+  // 3. Add this route ABOVE @Get(":id")
+  @Get("posting-period/check")
+  @RequirePermissions({
+    module: ["DEBIT ADVICE", "FINANCE CONFIRMATION"],
+    action: "VIEW",
+  })
+  async checkPostingPeriod(
+    @Query("docDate") docDate: string,
+    @Query("company") company?: string,
+    @Query("branch") branch?: string,
+  ) {
+    return this.postingPeriodService.checkPostingPeriod(
+      docDate,
+      company || undefined,
+      branch || undefined,
+    );
+  }
+@Get("posting-period/restricted")
+  @RequirePermissions({
+    module: ["DEBIT ADVICE", "FINANCE CONFIRMATION"],
+    action: "VIEW",
+  })
+  async getRestrictedPostingPeriods(
+    @Query("year") year?: string,
+    @Query("company") company?: string,
+    @Query("branch") branch?: string,
+  ) {
+    return this.postingPeriodService.getRestrictedPostingPeriods(
+      year ? Number(year) : undefined,
+      company || undefined,
+      branch || undefined,
+    );
   }
 
   @Get(":id")
