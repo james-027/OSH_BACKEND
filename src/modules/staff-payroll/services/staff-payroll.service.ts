@@ -21,6 +21,7 @@ import {
   WORKING_DAY_IDS,
   BILLING_TYPE_IDS,
   BILLING_TYPE_ABBRS,
+  PAYROLL_FEES,
   STATUS_NAMES,
   NOTIFICATION_EVENTS,
 } from "src/constants/customConstants";
@@ -2469,8 +2470,107 @@ export class StaffPayrollService {
         }
       }
 
-      // Bulk save all computed details in chunks for optimal performance
+      // Apply per-cutoff staff app fee (miscellaneous_income) once per staff per cutoff
       if (detailsToSave.length > 0) {
+        const formatCutoffDate = (d: Date | string | null | undefined): string =>
+          d ? dayjs(d).format("YYYY-MM-DD") : "";
+
+        const getCutoffKey = (
+          staffId: number,
+          dateFrom: Date | string | null | undefined,
+          dateTo: Date | string | null | undefined,
+        ): string =>
+          `${staffId}|${formatCutoffDate(dateFrom)}|${formatCutoffDate(dateTo)}`;
+
+        const alreadyChargedStaffCutoffs = new Set<string>();
+
+        if (staffIds.length > 0) {
+          const existingFeeDetails = await this.payrollDetailRepository
+            .createQueryBuilder("pd")
+            .innerJoin("pd.payrollHeader", "ph")
+            .select([
+              "pd.id",
+              "pd.staff_id",
+              "ph.payroll_date_from",
+              "ph.payroll_date_to",
+            ])
+            .where("pd.staff_id IN (:...staffIds)", { staffIds })
+            .andWhere("pd.status_id = :activeStatus", {
+              activeStatus: STATUS_IDS.ACTIVE,
+            })
+            .andWhere("pd.miscellaneous_income > 0")
+            .andWhere("ph.status_id != :cancelledStatus", {
+              cancelledStatus: STATUS_IDS.CANCELLED,
+            })
+            .getMany();
+
+          const currentBatchIds = new Set(detailsToSave.map((d) => d.id));
+          for (const existing of existingFeeDetails) {
+            if (currentBatchIds.has(existing.id)) continue;
+            if (existing.staff_id && existing.payrollHeader) {
+              alreadyChargedStaffCutoffs.add(
+                getCutoffKey(
+                  existing.staff_id,
+                  existing.payrollHeader.payroll_date_from,
+                  existing.payrollHeader.payroll_date_to,
+                ),
+              );
+            }
+          }
+        }
+
+        const getBillingPriority = (detail: PayrollDetails): number => {
+          const bType = Number(
+            detail.billing_type_id ??
+              detail.payrollHeader?.billing_type_id ??
+              BILLING_TYPE_IDS.ALL,
+          );
+          if (
+            bType === BILLING_TYPE_IDS.REGULAR ||
+            bType === BILLING_TYPE_IDS.ALL
+          ) {
+            return 1;
+          }
+          if (bType === BILLING_TYPE_IDS.PREMIUM) {
+            const hasRegularHours =
+              (Number(detail.regular_day) || 0) +
+                (Number(detail.special_holiday) || 0) +
+                (Number(detail.regular_holiday) || 0) +
+                (Number(detail.rest_day) || 0) >
+              0;
+            return hasRegularHours ? 2 : 99;
+          }
+          return 99;
+        };
+
+        const prioritizedDetails = [...detailsToSave].sort(
+          (a, b) => getBillingPriority(a) - getBillingPriority(b),
+        );
+
+        for (const detail of prioritizedDetails) {
+          const priority = getBillingPriority(detail);
+          if (priority >= 99) continue;
+          if ((Number(detail.cash_bond) || 0) <= 0) continue;
+          if (!detail.staff_id || !detail.payrollHeader) continue;
+
+          const cutoffKey = getCutoffKey(
+            detail.staff_id,
+            detail.payrollHeader.payroll_date_from,
+            detail.payrollHeader.payroll_date_to,
+          );
+
+          if (!alreadyChargedStaffCutoffs.has(cutoffKey)) {
+            detail.miscellaneous_income =
+              PAYROLL_FEES.STAFF_APP_FEE_PER_CUTOFF;
+            detail.total_billing = roundMoney(
+              (Number(detail.total_billing) || 0) -
+                PAYROLL_FEES.STAFF_APP_FEE_PER_CUTOFF,
+            );
+            alreadyChargedStaffCutoffs.add(cutoffKey);
+          }
+        }
+
+        // Bulk save all computed details in chunks for optimal performance
         await this.payrollDetailRepository.save(detailsToSave, { chunk: 100 });
       }
 

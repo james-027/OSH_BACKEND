@@ -4294,7 +4294,7 @@ export class StaffSchedulingService {
         summary.tax += toNumber(detail.tax);
         summary.net_of_tax += toNumber(detail.net_of_tax);
         summary.cash_bond += toNumber(detail.cash_bond);
-        // summary.miscellaneous_income += toNumber(detail.miscellaneous_income);
+        summary.miscellaneous_income += toNumber(detail.miscellaneous_income);
         summary.total_billing += toNumber(detail.total_billing);
         summary.premium_night_cash_bond += toNumber(detail.prem_night_bond);
         summary.premium_night_vat += toNumber(detail.prem_night_vat);
@@ -4305,19 +4305,6 @@ export class StaffSchedulingService {
         );
         summary.premium_night_billing += toNumber(
           detail.prem_night_total_billing,
-        );
-      }
-
-      for (const summary of staffSummaryMap.values()) {
-        const cashBondEnabled = summary.cash_bond > 0;
-
-        const miscellaneousIncome = cashBondEnabled ? 75 : 0;
-
-        summary.miscellaneous_income = miscellaneousIncome;
-
-        // Deduct miscellaneous only once from regular total billing.
-        summary.total_billing = roundMoney(
-          summary.total_billing - miscellaneousIncome,
         );
       }
       /* * Build one row per staff. */

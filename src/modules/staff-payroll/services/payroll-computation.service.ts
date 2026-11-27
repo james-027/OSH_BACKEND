@@ -6,6 +6,7 @@ import { SssConfigs } from "src/entities/SssConfig";
 
 import {
   DAYS_FACTOR_RATE,
+  PAYROLL_FEES,
   WORKING_DAY_IDS,
 } from "src/constants/customConstants";
 import { roundMoney } from "src/utils/math.utils";
@@ -477,7 +478,7 @@ export class PayrollComputationService {
     });
 
     const withMpfEc = Number(sssConfig?.with_mpf_ec) || 0;
-    const ec = Number(sssConfig?.ec) || 0;
+    const ec = totalDayWorkFraction > 0 ? Number(sssConfig?.ec) || 0 : 0;
     const sampleMpf = withMpfEc / DAYS_FACTOR_RATE.DAYS;
 
     return {
@@ -571,36 +572,11 @@ export class PayrollComputationService {
     const netOfTax = roundMoney(totalWithVat - tax);
 
     const cashBondEnabled = Boolean(Number(timeKeeping?.cash_bond));
-    const cashBond = cashBondEnabled ? roundMoney(totalAsf * 0.01) : 0;
-    // const miscellaneousIncome = cashBondEnabled
-    //   ? roundMoney(totalAsf * 0.025)
-    //   : 0;
-    const miscellaneousIncome = 0
+    const cashBond = cashBondEnabled
+      ? roundMoney(totalAsf * PAYROLL_FEES.CASH_BOND_RATE)
+      : 0;
+    const miscellaneousIncome = 0;
     const totalBilling = roundMoney(netOfTax - cashBond);
-
-    
-    // const premiumNightMiscellaneous = cashBondEnabled
-    //   ? roundMoney(grossPay * 0.025)
-    //   : 0;
-    
-    const premiumNightMiscellaneous = 0;
-    
-    const premiumNightAsf = roundMoney(grossPay * vendorAsfField);
-    const premiumNightTotalGrossPayAsf = roundMoney(grossPay + premiumNightAsf);
-    const premiumNightVat = roundMoney(premiumNightTotalGrossPayAsf * vendorVatField);
-    const premiumNightTax = roundMoney(premiumNightTotalGrossPayAsf * vendorTaxField,);
-
-    const premiumNightCashBond = cashBondEnabled ? roundMoney(premiumNightAsf * 0.01) : 0;
-
-      
-    const premiumNightTotalBilling = roundMoney(
-      grossPay +
-        premiumNightAsf +
-        premiumNightVat -
-        premiumNightTax -
-        premiumNightCashBond -
-        premiumNightMiscellaneous,
-    );
 
     return {
       totalPayroll,
@@ -615,13 +591,12 @@ export class PayrollComputationService {
       cashBond,
       miscellaneousIncome,
       totalBilling,
-      premiumNightCashBond,
-      premiumNightMiscellaneous,
-      premiumNightTotalBilling,
-      premiumNightAsf,
-      premiumNightTax,
-      premiumNightVat,
-
+      premiumNightCashBond: 0,
+      premiumNightMiscellaneous: 0,
+      premiumNightTotalBilling: 0,
+      premiumNightAsf: 0,
+      premiumNightTax: 0,
+      premiumNightVat: 0,
     };
   }
 
@@ -689,7 +664,7 @@ export class PayrollComputationService {
     let totalTax = 0;
     let totalNetOfTax = 0;
     let totalCashBond = 0;
-    // let totalMiscellaneousIncome = 0;
+    let totalMiscellaneousIncome = 0;
     let totalBilling = 0;
     let totalPremiumNightBond = 0;
     let totalPremiumNightAsf = 0;
@@ -762,7 +737,7 @@ export class PayrollComputationService {
       totalTax += Number(detail.tax) || 0;
       totalNetOfTax += Number(detail.net_of_tax) || 0;
       totalCashBond += Number(detail.cash_bond) || 0;
-      // totalMiscellaneousIncome += Number(detail.miscellaneous_income) || 0;
+      totalMiscellaneousIncome += Number(detail.miscellaneous_income) || 0;
       totalBilling += Number(detail.total_billing) || 0;
       totalPremiumNightBond += Number(detail.prem_night_bond) || 0;
       totalPremiumNightAsf += Number(detail.prem_night_asf) || 0;
@@ -773,10 +748,6 @@ export class PayrollComputationService {
 
 
     }
-
-    const hasCashBond = cashBondEnabled ?? totalCashBond > 0;
-    const totalMiscellaneousIncome =
-      details.length > 0 && hasCashBond ? 75 : 0;
 
     return {
       total_gross_pay: roundMoney(totalGrossPay),
@@ -836,7 +807,7 @@ export class PayrollComputationService {
       total_net_of_tax: roundMoney(totalNetOfTax),
       total_cash_bond: roundMoney(totalCashBond),
       total_miscellaneous_income: roundMoney(totalMiscellaneousIncome),
-      total_billing: roundMoney(totalBilling - totalMiscellaneousIncome),
+      total_billing: roundMoney(totalBilling),
       total_premium_night_bond: roundMoney(totalPremiumNightBond),
       total_premium_night_asf: roundMoney(totalPremiumNightAsf),
       total_premium_night_vat: roundMoney(totalPremiumNightVat),

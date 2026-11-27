@@ -228,3 +228,9 @@ export const NOTIFICATION_EVENT_CATALOG: Record<
 export const WORKING_REGULAR_DAYS = {
   HOURS: 8,
 } as const;
+
+// ============= PAYROLL FEES =============
+export const PAYROLL_FEES = {
+  STAFF_APP_FEE_PER_CUTOFF: 75,
+  CASH_BOND_RATE: 0.01,
+} as const;
