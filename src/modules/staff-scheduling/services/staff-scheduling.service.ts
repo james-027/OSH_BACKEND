@@ -3969,6 +3969,9 @@ export class StaffSchedulingService {
         .leftJoinAndSelect("payrollDetail.vendor", "vendor")
         .leftJoinAndSelect("payrollDetail.location", "location")
         .leftJoinAndSelect("payrollDetail.warehouse", "warehouse")
+        .leftJoinAndSelect("warehouse.profitCenter", "profitCenter")
+        .leftJoinAndSelect("warehouse.salesTerritory", "salesTerritory")
+
         .leftJoinAndSelect("payrollDetail.status", "status")
         .leftJoinAndSelect("payrollDetail.workingDays", "workingDay")
         .leftJoinAndSelect("payrollDetail.createdBy", "createdBy")
@@ -4343,6 +4346,8 @@ export class StaffSchedulingService {
               warehouseDailyDutyMap.get(detail.warehouse_id ?? 0) ?? 0,
             ),
             warehouse_ifs: detail.warehouse?.warehouse_ifs ?? null,
+            profit_center: detail.warehouse?.profitCenter?.profitcenter_code ?? null,
+            sales_territory: detail.warehouse?.salesTerritory?.description ?? null,
             vendor_name: detail.vendor?.service_provider_name ?? null,
             service_provider_code: detail.vendor?.service_provider_code ?? null,
             vendor_code: detail.vendor?.vendor_code ?? null,
@@ -4452,6 +4457,7 @@ export class StaffSchedulingService {
             premium_night_tax: toFixed(staffSummary.premium_night_tax),
             premium_night_billing: toFixed(staffSummary.premium_night_billing),
 
+            // miscellaneous_income:toFixed(detail.payrollHeader.total_miscellaneous_income),
             miscellaneous_income: toFixed(staffSummary.miscellaneous_income),
             total_billing: toFixed(staffSummary.total_billing),
             regular_hours: detail.regular_hours,

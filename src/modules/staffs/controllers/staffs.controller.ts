@@ -38,6 +38,8 @@ import {
 import { UpdateStaffDto } from "src/modules/staffs/dto/UpdateStaffDto";
 import { UpdateStaffTransferDto } from "src/modules/staffs/dto/UpdateStaffTransferDto";
 import { UpdateStaffDeployDto } from "src/modules/staffs/dto/UpdateStaffDeployDto";
+import { StaffReportFilter } from "src/modules/staffs/dto/StaffReportFilterDto";
+
 import { Query } from "@nestjs/common";
 
 @Controller("staffs")
@@ -340,4 +342,25 @@ export class StaffsController {
     const userId = req.user.id;
     return this.staffsService.rejectStaff(rejectStaffDto, userId);
   }
+
+    @Post("reports")
+    @RequirePermissions({ module: "STAFF REPORT", action: "VIEW" })
+    async getStaffReport(
+      @Body() filter: StaffReportFilter,
+      @Request() req?: any,
+    ): Promise<any[]> {
+      const accessKeyId = req?.user?.current_access_key;
+      const userId = req.user?.id;
+      const roleId = req.user?.role_id;
+  
+      return this.staffsService.generateStaffReport(
+        accessKeyId,
+        filter.staff_ids,
+        filter.vendor_ids,
+        filter.location_ids,
+        filter.status_ids,
+        userId,
+        roleId,
+      );
+    }
 }
