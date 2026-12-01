@@ -166,14 +166,21 @@ export class NotificationsService {
           creator.user_name
         : `User #${creatorId}`;
 
-      // 3. Resolve target user IDs (deduplicated)
-      const targetUserIds = new Set<number>();
+      // 3. Resolve target (userId, roleId) pairs (deduplicated)
+      const targetRecipients = new Map<
+        string,
+        { userId: number; roleId: number }
+      >();
+      const addTargetRecipient = (userId: number, roleId: number) => {
+        if (!userId || !roleId) return;
+        targetRecipients.set(`${userId}:${roleId}`, { userId, roleId });
+      };
       const rolesToQuery = new Set<number>();
 
       for (const rec of matrixRule.recipients) {
         if (rec.user_id) {
           // Specific user explicitly designated in the matrix rule
-          targetUserIds.add(Number(rec.user_id));
+          addTargetRecipient(Number(rec.user_id), Number(rec.role_id));
         } else if (rec.role_id) {
           // Dynamic role query: find all users holding this role
           rolesToQuery.add(Number(rec.role_id));
@@ -181,7 +188,16 @@ export class NotificationsService {
       }
 
       if (rolesToQuery.size > 0) {
+        const candidateRolePairs = new Map<
+          string,
+          { userId: number; roleId: number }
+        >();
         const candidateRoleUserIds = new Set<number>();
+        const addCandidatePair = (userId: number, roleId: number) => {
+          if (!userId || !roleId) return;
+          candidateRolePairs.set(`${userId}:${roleId}`, { userId, roleId });
+          candidateRoleUserIds.add(userId);
+        };
         const roleIdsArray = Array.from(rolesToQuery);
 
         // A. Authoritative role assignments per user & access key in user_permissions
@@ -190,6 +206,7 @@ export class NotificationsService {
           .createQueryBuilder("up")
           .innerJoin("users", "u", "u.id = up.user_id AND u.status_id = 1")
           .select("DISTINCT up.user_id", "userId")
+          .addSelect("up.role_id", "roleId")
           .where("up.role_id IN (:...roleIds)", { roleIds: roleIdsArray })
           .andWhere("up.status_id = :statusId", { statusId: 1 });
 
@@ -200,7 +217,9 @@ export class NotificationsService {
         }
 
         const permRows = await permQb.getRawMany();
-        permRows.forEach((r) => candidateRoleUserIds.add(Number(r.userId)));
+        permRows.forEach((r) =>
+          addCandidatePair(Number(r.userId), Number(r.roleId)),
+        );
 
         // B. Union with users whose current active role in users table matches
         const usersInCurrentRole = await this.userRepository.find({
@@ -208,9 +227,9 @@ export class NotificationsService {
             role_id: In(roleIdsArray),
             status_id: 1,
           },
-          select: ["id"],
+          select: ["id", "role_id"],
         });
-        usersInCurrentRole.forEach((u) => candidateRoleUserIds.add(u.id));
+        usersInCurrentRole.forEach((u) => addCandidatePair(u.id, u.role_id));
 
         // C. Location Filtering (multi-user batch check)
         let targetLocIds: number[] = Array.isArray(locationIds)
@@ -237,15 +256,22 @@ export class NotificationsService {
                 undefined,
                 resolvedAccessKeyId ?? undefined,
               );
-            matchedUserIds.forEach((uid) => targetUserIds.add(uid));
+            const matchedSet = new Set(matchedUserIds);
+            candidateRolePairs.forEach(({ userId, roleId }) => {
+              if (matchedSet.has(userId)) {
+                addTargetRecipient(userId, roleId);
+              }
+            });
           } else {
             // No location restriction applies -> notify all candidate users in the role
-            candidateRoleUserIds.forEach((uid) => targetUserIds.add(uid));
+            candidateRolePairs.forEach(({ userId, roleId }) =>
+              addTargetRecipient(userId, roleId),
+            );
           }
         }
       }
 
-      if (targetUserIds.size === 0) {
+      if (targetRecipients.size === 0) {
         logger.warn(
           `[TriggerNotification] Matrix rule #${matrixRule.id} matched, but resolved 0 eligible recipient users (after role and location filtering).`,
         );
@@ -325,20 +351,25 @@ export class NotificationsService {
           notificationEntity,
         );
 
-        const recipientEntities = Array.from(targetUserIds).map((userId) =>
-          manager.create(NotificationRecipient, {
-            notification_id: savedNotification.id,
-            user_id: userId,
-            is_read: false,
-          }),
+        const recipientEntities = Array.from(targetRecipients.values()).map(
+          ({ userId, roleId }) =>
+            manager.create(NotificationRecipient, {
+              notification_id: savedNotification.id,
+              user_id: userId,
+              role_id: roleId,
+              is_read: false,
+            }),
         );
 
         await manager.save(NotificationRecipient, recipientEntities);
       });
 
       // 6. Redis Cache Invalidation & SSE Signal Broadcast (Non-blocking)
-      const recipientIdsArray = Array.from(targetUserIds);
-      this.invalidateUnreadCountCache(recipientIdsArray).catch((err) =>
+      const recipientList = Array.from(targetRecipients.values());
+      const recipientIdsArray = Array.from(
+        new Set(recipientList.map((r) => r.userId)),
+      );
+      this.invalidateUnreadCountCache(recipientList).catch((err) =>
         this.logger.error("Failed to invalidate unread count cache:", err),
       );
 
@@ -353,7 +384,7 @@ export class NotificationsService {
       }
 
       logger.info(
-        `[TriggerNotification] Notification #${savedNotification.id} dispatched to ${recipientIdsArray.length} recipient(s) for event ${eventCode}`,
+        `[TriggerNotification] Notification #${savedNotification.id} dispatched to ${recipientList.length} recipient(s) for event ${eventCode}`,
       );
 
       return savedNotification;
@@ -377,6 +408,7 @@ export class NotificationsService {
     userId: number,
     query: NotificationQueryDto,
     accessKeyId: number | null,
+    roleId: number | null = null,
   ) {
     const page = Math.max(1, query.page || 1);
     const limit = Math.max(1, Math.min(100, query.limit || 20));
@@ -391,6 +423,10 @@ export class NotificationsService {
       .where("rec.user_id = :userId", { userId })
       .andWhere("rec.is_dismissed = :dismissed", { dismissed: false })
       .andWhere("notif.status_id = :statusId", { statusId: STATUS_IDS.ACTIVE });
+
+    if (roleId) {
+      qb.andWhere("(rec.role_id = :roleId OR rec.role_id IS NULL)", { roleId });
+    }
 
     if (query.unread_only) {
       qb.andWhere("rec.is_read = :isRead", { isRead: false });
@@ -413,7 +449,11 @@ export class NotificationsService {
     qb.orderBy("rec.created_at", "DESC").skip(skip).take(limit);
 
     const [items, total] = await qb.getManyAndCount();
-    const unreadCount = await this.getUnreadCount(userId, accessKeyFilter);
+    const unreadCount = await this.getUnreadCount(
+      userId,
+      accessKeyFilter,
+      roleId,
+    );
 
     return {
       items: items.map((item) => ({
@@ -462,8 +502,9 @@ export class NotificationsService {
   async getUnreadCount(
     userId: number,
     accessKeyId: number | null,
+    roleId: number | null = null,
   ): Promise<number> {
-    const cacheKey = `notifications:unread:${userId}`;
+    const cacheKey = this.unreadCacheKey(userId, roleId);
     const redis = getRedisClient();
 
     if (redis && redis.isOpen) {
@@ -478,18 +519,26 @@ export class NotificationsService {
     }
 
     // Query from DB using index-optimized count
-    const count = await this.recipientRepository.count({
-      where: {
-        user_id: userId,
-        is_read: false,
-        is_dismissed: false,
-        notification: {
-          access_key_id: accessKeyId ?? 0,
-          status_id: STATUS_IDS.ACTIVE,
-        },
-      },
-      relations: ["notification"],
-    });
+    const qb = this.recipientRepository
+      .createQueryBuilder("rec")
+      .innerJoin("rec.notification", "notif")
+      .where("rec.user_id = :userId", { userId })
+      .andWhere("rec.is_read = :isRead", { isRead: false })
+      .andWhere("rec.is_dismissed = :isDismissed", { isDismissed: false })
+      .andWhere("notif.status_id = :statusId", { statusId: STATUS_IDS.ACTIVE });
+
+    if (roleId) {
+      qb.andWhere("(rec.role_id = :roleId OR rec.role_id IS NULL)", { roleId });
+    }
+
+    if (accessKeyId) {
+      qb.andWhere(
+        "(notif.access_key_id = :accessKeyId OR notif.access_key_id IS NULL)",
+        { accessKeyId },
+      );
+    }
+
+    const count = await qb.getCount();
 
     if (redis && redis.isOpen) {
       try {
@@ -505,10 +554,21 @@ export class NotificationsService {
   /**
    * Mark a single notification as read for the current user
    */
-  async markAsRead(notificationId: number, userId: number) {
-    const recipient = await this.recipientRepository.findOne({
-      where: { notification_id: notificationId, user_id: userId },
-    });
+  async markAsRead(
+    notificationId: number,
+    userId: number,
+    roleId: number | null = null,
+  ) {
+    const qb = this.recipientRepository
+      .createQueryBuilder("rec")
+      .where("rec.notification_id = :notificationId", { notificationId })
+      .andWhere("rec.user_id = :userId", { userId });
+
+    if (roleId) {
+      qb.andWhere("(rec.role_id = :roleId OR rec.role_id IS NULL)", { roleId });
+    }
+
+    const recipient = await qb.getOne();
 
     if (!recipient) {
       throw new NotFoundException(
@@ -522,7 +582,9 @@ export class NotificationsService {
       await this.recipientRepository.save(recipient);
 
       // Invalidate cache and emit SSE update
-      await this.invalidateUnreadCountCache([userId]);
+      await this.invalidateUnreadCountCache([
+        { userId, roleId: recipient.role_id },
+      ]);
       this.sseEmitterService.broadcastEvent({
         type: "UPDATE",
         resource: "notifications",
@@ -537,20 +599,28 @@ export class NotificationsService {
   /**
    * Mark all notifications as read for current user
    */
-  async markAllAsRead(userId: number) {
-    await this.recipientRepository
+  async markAllAsRead(userId: number, roleId: number | null = null) {
+    const qb = this.recipientRepository
       .createQueryBuilder()
       .update(NotificationRecipient)
       .set({ is_read: true, read_at: new Date() })
       .where("user_id = :userId", { userId })
-      .andWhere("is_read = :isRead", { isRead: false })
-      .execute();
+      .andWhere("is_read = :isRead", { isRead: false });
+
+    if (roleId) {
+      qb.andWhere("(role_id = :roleId OR role_id IS NULL)", { roleId });
+    }
+
+    await qb.execute();
 
     // Cache reset to 0
     const redis = getRedisClient();
     if (redis && redis.isOpen) {
       try {
-        await redis.set(`notifications:unread:${userId}`, "0", { EX: 300 });
+        await redis.set(this.unreadCacheKey(userId, roleId), "0", { EX: 300 });
+        if (roleId) {
+          await redis.del(this.unreadCacheKey(userId, null));
+        }
       } catch (err) {
         this.logger.warn(`Redis set 0 failed: ${err}`);
       }
@@ -584,6 +654,7 @@ export class NotificationsService {
       .leftJoinAndSelect("notif.module", "module")
       .leftJoinAndSelect("notif.createdBy", "creator")
       .leftJoinAndSelect("notif.recipients", "recipients")
+      .leftJoinAndSelect("recipients.role", "recipientRole")
       .leftJoinAndSelect("recipients.user", "user")
       .leftJoinAndSelect("user.role", "role");
 
@@ -667,11 +738,12 @@ export class NotificationsService {
         recipients: recipients.map((r) => ({
           id: r.id,
           user_id: r.user_id,
+          role_id: r.role_id ?? r.user?.role_id ?? null,
           user_name: r.user?.user_name,
           full_name: r.user
             ? `${r.user.first_name} ${r.user.last_name}`.trim()
             : `User #${r.user_id}`,
-          role_name: r.user?.role?.role_name || "Unknown",
+          role_name: r.role?.role_name || r.user?.role?.role_name || "Unknown",
           is_read: r.is_read,
           read_at: r.read_at,
           created_at: r.created_at,
@@ -963,12 +1035,25 @@ export class NotificationsService {
       });
   }
 
-  private async invalidateUnreadCountCache(userIds: number[]): Promise<void> {
+  private unreadCacheKey(userId: number, roleId?: number | null): string {
+    return `notifications:unread:${userId}:${roleId ?? "all"}`;
+  }
+
+  private async invalidateUnreadCountCache(
+    targets: Array<{ userId: number; roleId?: number | null }>,
+  ): Promise<void> {
     const redis = getRedisClient();
     if (!redis || !redis.isOpen) return;
 
     try {
-      const keys = userIds.map((id) => `notifications:unread:${id}`);
+      const keySet = new Set<string>();
+      for (const { userId, roleId } of targets) {
+        keySet.add(this.unreadCacheKey(userId, null));
+        if (roleId) {
+          keySet.add(this.unreadCacheKey(userId, roleId));
+        }
+      }
+      const keys = Array.from(keySet);
       if (keys.length > 0) {
         await redis.del(keys);
       }

@@ -25,7 +25,7 @@ export class LocationTypesController {
   constructor(private readonly locationTypesService: LocationTypesService) {}
 
   @Get()
-  @RequirePermissions({ module: "LOCATION TYPES", action: "VIEW" })
+  @RequirePermissions({ module: "LOCATION TYPES", action: "DATA ACCESS" })
   async findAll() {
     return this.locationTypesService.findAll();
   }

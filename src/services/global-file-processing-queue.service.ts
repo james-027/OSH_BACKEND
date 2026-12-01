@@ -1,6 +1,7 @@
 import { Injectable, OnModuleInit } from "@nestjs/common";
 import type PQueue from "p-queue"; // Type-only import avoids CommonJS require() at build
 import logger from "src/config/logger";
+import { getRedisClient } from "src/config/cache.config";
 
 /**
  * Global File Processing Queue Service
@@ -145,5 +146,80 @@ export class GlobalFileProcessingQueueService implements OnModuleInit {
   static getQueueStatus(): string {
     const queue = this.getInstance();
     return `Queue: [Size: ${queue.size} | Pending: ${queue.pending} | Processing: ${this.filesProcessingCount}]`;
+  }
+
+  /**
+   * Acquire a slot from the Redis global concurrency semaphore across all PM2 instances.
+   * If Redis is disabled or unavailable, falls back gracefully to local instance mode.
+   */
+  static async acquireGlobalSlot(
+    maxSlots: number = 2,
+    timeoutMs: number = 45000,
+  ): Promise<string | null> {
+    const useRedis = process.env.USE_REDIS !== "false";
+    if (!useRedis) return "local";
+
+    const client = getRedisClient();
+    if (!client || !client.isOpen) return "local";
+
+    const slotId = `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+    const startTime = Date.now();
+    const SEMAPHORE_KEY = "semaphore:sharp_global_slots";
+
+    while (Date.now() - startTime < timeoutMs) {
+      try {
+        const now = Date.now();
+        // Remove stale slots older than 45 seconds to prevent deadlock on process crashes
+        await client.zRemRangeByScore(SEMAPHORE_KEY, 0, now - 45000);
+
+        const currentActive = await client.zCard(SEMAPHORE_KEY);
+        if (currentActive < maxSlots) {
+          await client.zAdd(SEMAPHORE_KEY, [{ score: now, value: slotId }]);
+          return slotId;
+        }
+
+        // Wait 100ms before next retry
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      } catch (err) {
+        logger.warn(
+          `[GLOBAL QUEUE] Redis semaphore check failed (${err instanceof Error ? err.message : String(err)}). Falling back to local mode.`,
+        );
+        return "fallback";
+      }
+    }
+
+    logger.warn(
+      `[GLOBAL QUEUE] Timeout waiting for Redis global concurrency slot (${timeoutMs}ms). Proceeding to prevent request hang.`,
+    );
+    return "timeout";
+  }
+
+  /**
+   * Release an acquired global slot from the Redis semaphore
+   */
+  static async releaseGlobalSlot(slotId: string | null): Promise<void> {
+    if (
+      !slotId ||
+      slotId === "local" ||
+      slotId === "fallback" ||
+      slotId === "timeout"
+    ) {
+      return;
+    }
+
+    const useRedis = process.env.USE_REDIS !== "false";
+    if (!useRedis) return;
+
+    try {
+      const client = getRedisClient();
+      if (!client || !client.isOpen) return;
+
+      const SEMAPHORE_KEY = "semaphore:sharp_global_slots";
+      await client.zRem(SEMAPHORE_KEY, slotId);
+    } catch (err) {
+      logger.error(
+        `[GLOBAL QUEUE] Error releasing Redis semaphore slot ${slotId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 }

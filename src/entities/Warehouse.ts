@@ -22,6 +22,8 @@ import { Profitcenter } from "./Profitcenter";
 import { SalesTerritory } from "./SalesTerritory";
 import { UserWarehouses } from "./UserWarehouses";
 import { RoleWarehousePreset } from "./RoleWarehousePreset";
+import { Brand } from "./Brand";
+import { AccountGroup } from "./AccountGroup";
 
 @Entity("warehouses")
 @Unique("UQ_warehouse_name_ifs_code", [
@@ -78,6 +80,9 @@ export class Warehouse {
   @Column({ nullable: true })
   sales_territory_id: number;
 
+  @Column({ nullable: true })
+  account_group_id: number;
+
   @Column({ type: "decimal", precision: 10, scale: 2, default: 0 })
   allowance: number;
 
@@ -101,6 +106,9 @@ export class Warehouse {
 
   @Column({ type: "decimal", precision: 10, scale: 2, nullable: true })
   allowed_geofence: number;
+
+  @Column({ type: "boolean", nullable: true, default: false })
+  restrict_geofence: boolean | number;
 
   @Column({
     type: "decimal",
@@ -165,6 +173,15 @@ export class Warehouse {
   @ManyToOne(() => SalesTerritory, { eager: false })
   @JoinColumn({ name: "sales_territory_id" })
   salesTerritory: SalesTerritory;
+
+  @ManyToOne(() => AccountGroup, (accountGroup) => accountGroup.warehouses, {
+    eager: false,
+    nullable: true,
+    onDelete: "RESTRICT",
+    onUpdate: "CASCADE",
+  })
+  @JoinColumn({ name: "account_group_id" })
+  accountGroup: AccountGroup;
 
   @OneToMany(
     () => WarehouseRequirement,

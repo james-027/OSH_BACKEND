@@ -34,7 +34,7 @@ export class RegionsController {
 
   @Get()
   @UseGuards(PermissionsGuard)
-  @RequirePermissions({ module: "REGIONS", action: "VIEW" })
+  @RequirePermissions({ module: "REGIONS", action: "DATA ACCESS" })
   async findAll() {
     return await this.regionsService.findAll();
   }

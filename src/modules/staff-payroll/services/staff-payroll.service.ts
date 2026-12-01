@@ -21,6 +21,7 @@ import {
   WORKING_DAY_IDS,
   BILLING_TYPE_IDS,
   BILLING_TYPE_ABBRS,
+  PAYROLL_FEES,
   STATUS_NAMES,
   NOTIFICATION_EVENTS,
 } from "src/constants/customConstants";
@@ -1172,7 +1173,9 @@ export class StaffPayrollService {
             {
               service: "StaffPayrollService",
               method: "create",
-              raw_data: JSON.stringify(this.sanitizePayrollForAudit(headerWithRelations)),
+              raw_data: JSON.stringify(
+                this.sanitizePayrollForAudit(headerWithRelations),
+              ),
               description: `Created payroll ${headerWithRelations.id} (${abbrName})`,
               status_id: 1,
             },
@@ -1186,7 +1189,8 @@ export class StaffPayrollService {
               action_id: ACTION_IDS.ADD,
               description: `Add Payroll ${headerWithRelations.id}`,
               raw_data: JSON.stringify({
-                savedPayrollHeader: this.sanitizePayrollForAudit(headerWithRelations),
+                savedPayrollHeader:
+                  this.sanitizePayrollForAudit(headerWithRelations),
               }),
               created_by: userId,
             });
@@ -2466,8 +2470,107 @@ export class StaffPayrollService {
         }
       }
 
-      // Bulk save all computed details in chunks for optimal performance
+      // Apply per-cutoff staff app fee (miscellaneous_income) once per staff per cutoff
       if (detailsToSave.length > 0) {
+        const formatCutoffDate = (d: Date | string | null | undefined): string =>
+          d ? dayjs(d).format("YYYY-MM-DD") : "";
+
+        const getCutoffKey = (
+          staffId: number,
+          dateFrom: Date | string | null | undefined,
+          dateTo: Date | string | null | undefined,
+        ): string =>
+          `${staffId}|${formatCutoffDate(dateFrom)}|${formatCutoffDate(dateTo)}`;
+
+        const alreadyChargedStaffCutoffs = new Set<string>();
+
+        if (staffIds.length > 0) {
+          const existingFeeDetails = await this.payrollDetailRepository
+            .createQueryBuilder("pd")
+            .innerJoin("pd.payrollHeader", "ph")
+            .select([
+              "pd.id",
+              "pd.staff_id",
+              "ph.payroll_date_from",
+              "ph.payroll_date_to",
+            ])
+            .where("pd.staff_id IN (:...staffIds)", { staffIds })
+            .andWhere("pd.status_id = :activeStatus", {
+              activeStatus: STATUS_IDS.ACTIVE,
+            })
+            .andWhere("pd.miscellaneous_income > 0")
+            .andWhere("ph.status_id != :cancelledStatus", {
+              cancelledStatus: STATUS_IDS.CANCELLED,
+            })
+            .getMany();
+
+          const currentBatchIds = new Set(detailsToSave.map((d) => d.id));
+          for (const existing of existingFeeDetails) {
+            if (currentBatchIds.has(existing.id)) continue;
+            if (existing.staff_id && existing.payrollHeader) {
+              alreadyChargedStaffCutoffs.add(
+                getCutoffKey(
+                  existing.staff_id,
+                  existing.payrollHeader.payroll_date_from,
+                  existing.payrollHeader.payroll_date_to,
+                ),
+              );
+            }
+          }
+        }
+
+        const getBillingPriority = (detail: PayrollDetails): number => {
+          const bType = Number(
+            detail.billing_type_id ??
+              detail.payrollHeader?.billing_type_id ??
+              BILLING_TYPE_IDS.ALL,
+          );
+          if (
+            bType === BILLING_TYPE_IDS.REGULAR ||
+            bType === BILLING_TYPE_IDS.ALL
+          ) {
+            return 1;
+          }
+          if (bType === BILLING_TYPE_IDS.PREMIUM) {
+            const hasRegularHours =
+              (Number(detail.regular_day) || 0) +
+                (Number(detail.special_holiday) || 0) +
+                (Number(detail.regular_holiday) || 0) +
+                (Number(detail.rest_day) || 0) >
+              0;
+            return hasRegularHours ? 2 : 99;
+          }
+          return 99;
+        };
+
+        const prioritizedDetails = [...detailsToSave].sort(
+          (a, b) => getBillingPriority(a) - getBillingPriority(b),
+        );
+
+        for (const detail of prioritizedDetails) {
+          const priority = getBillingPriority(detail);
+          if (priority >= 99) continue;
+          if ((Number(detail.cash_bond) || 0) <= 0) continue;
+          if (!detail.staff_id || !detail.payrollHeader) continue;
+
+          const cutoffKey = getCutoffKey(
+            detail.staff_id,
+            detail.payrollHeader.payroll_date_from,
+            detail.payrollHeader.payroll_date_to,
+          );
+
+          if (!alreadyChargedStaffCutoffs.has(cutoffKey)) {
+            detail.miscellaneous_income =
+              PAYROLL_FEES.STAFF_APP_FEE_PER_CUTOFF;
+            detail.total_billing = roundMoney(
+              (Number(detail.total_billing) || 0) -
+                PAYROLL_FEES.STAFF_APP_FEE_PER_CUTOFF,
+            );
+            alreadyChargedStaffCutoffs.add(cutoffKey);
+          }
+        }
+
+        // Bulk save all computed details in chunks for optimal performance
         await this.payrollDetailRepository.save(detailsToSave, { chunk: 100 });
       }
 
@@ -3056,7 +3159,9 @@ export class StaffPayrollService {
         {
           service: "Staff Payroll Service",
           method: "",
-          raw_data: JSON.stringify(updatedPayrollHeaders.map((p) => this.sanitizePayrollForAudit(p))),
+          raw_data: JSON.stringify(
+            updatedPayrollHeaders.map((p) => this.sanitizePayrollForAudit(p)),
+          ),
           description: `Posted Payroll Headers: ${sortedPayrollIds.join(", ")}`,
           status_id: 1,
         },
@@ -3300,7 +3405,9 @@ export class StaffPayrollService {
         {
           service: "Staff Payroll Service",
           method: "",
-          raw_data: JSON.stringify(updatedPayrollHeaders.map((p) => this.sanitizePayrollForAudit(p))),
+          raw_data: JSON.stringify(
+            updatedPayrollHeaders.map((p) => this.sanitizePayrollForAudit(p)),
+          ),
           description: `Revert Payroll Remarks: ${updatePayrollDto.remarks}`,
           status_id: 1,
         },
@@ -3456,16 +3563,19 @@ export class StaffPayrollService {
         );
       }
 
+      // 1. Sort IDs to prevent database deadlocks during pessimistic locking
+      const sortedPayrollIds = [...new Set(payrollIds)].sort((a, b) => a - b);
+
       const payrollHeaders = await this.payrollHeaderRepository.find({
         where: {
-          id: In(payrollIds),
+          id: In(sortedPayrollIds),
         },
         relations: ["status", "createdBy", "updatedBy"],
       });
 
       const foundIds = payrollHeaders.map((payroll) => payroll.id);
 
-      const missingIds = payrollIds.filter(
+      const missingIds = sortedPayrollIds.filter(
         (payrollId) => !foundIds.includes(payrollId),
       );
 
@@ -3478,11 +3588,33 @@ export class StaffPayrollService {
       const updatedPayrollHeaders =
         await this.payrollHeaderRepository.manager.transaction(
           async (transactionalEntityManager) => {
+            // STEP 0: PESSIMISTIC LOCK ON HEADERS (Concurrency & Race Condition guard)
+            const lockedHeaders = await transactionalEntityManager.find(
+              PayrollHeader,
+              {
+                where: { id: In(sortedPayrollIds) },
+                lock: { mode: "pessimistic_write" },
+              },
+            );
+
+            // Guard: check if any header was already cancelled
+            const alreadyCancelledHeaders = lockedHeaders.filter(
+              (h) => h.status_id === STATUS_IDS.CANCELLED,
+            );
+            if (alreadyCancelledHeaders.length > 0) {
+              const cancelledIds = alreadyCancelledHeaders
+                .map((h) => `#${h.id}`)
+                .join(", ");
+              throw new BadRequestException(
+                `Cannot cancel payroll. Payroll Header(s) [${cancelledIds}] are already cancelled.`,
+              );
+            }
+
             // Update Payroll Headers
             await transactionalEntityManager.update(
               PayrollHeader,
               {
-                id: In(payrollIds),
+                id: In(sortedPayrollIds),
               },
               {
                 status_id: STATUS_IDS.CANCELLED,
@@ -3494,7 +3626,7 @@ export class StaffPayrollService {
 
             // Reset attendance status & specific billing flags for related schedule details (DRY)
             await this.resetScheduleDetailsBillingStatus(
-              payrollHeaders,
+              lockedHeaders,
               userId,
               transactionalEntityManager,
             );
@@ -3503,7 +3635,7 @@ export class StaffPayrollService {
               PayrollHeader,
               {
                 where: {
-                  id: In(payrollIds),
+                  id: In(sortedPayrollIds),
                 },
                 relations: ["status", "createdBy", "updatedBy"],
               },
@@ -3517,7 +3649,9 @@ export class StaffPayrollService {
         {
           service: "Staff Payroll Service",
           method: "",
-          raw_data: JSON.stringify(updatedPayrollHeaders.map((p) => this.sanitizePayrollForAudit(p))),
+          raw_data: JSON.stringify(
+            updatedPayrollHeaders.map((p) => this.sanitizePayrollForAudit(p)),
+          ),
           description: `Cancelled Payroll Remarks: ${updatePayrollDto.remarks}`,
           status_id: 1,
         },

@@ -21,6 +21,7 @@ import { WarehouseHurdleCategory } from "../../entities/WarehouseHurdleCategory"
 import { WarehouseEmployee } from "../../entities/WarehouseEmployee";
 import { WarehouseDwhLog } from "../../entities/WarehouseDwhLog";
 import { Warehouse } from "../../entities/Warehouse";
+import { AccountGroup } from "../../entities/AccountGroup";
 import { Location } from "src/entities/Location";
 import { UserAuditTrailCreateService } from "src/modules/users/services/user-audit-trail-create.service";
 import { User } from "src/entities/User";
@@ -62,6 +63,7 @@ import { WarehousesmasterdataController } from "./controllers/warehouse-masterda
   imports: [
     TypeOrmModule.forFeature([
       Warehouse,
+      AccountGroup,
       WarehouseType,
       WarehouseRate,
       WarehouseHurdle,

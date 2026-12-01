@@ -23,6 +23,7 @@ import logger from "src/config/logger";
 import { CacheInvalidationService } from "../../cache/services/cache-invalidation.service";
 import { EmailQueueService } from "src/modules/email-queue/services/email-queue.service";
 import { Module as ModuleEntity } from "src/entities/Module";
+import { PessimisticLockService } from "src/common/pessimistic-lock/pessimistic-lock.service";
 @Injectable()
 export class ApprovalStagesListService {
   constructor(
@@ -40,6 +41,7 @@ export class ApprovalStagesListService {
     private sseEventEmitter: SSEEventEmitterHelper,
     private readonly emailQueueService: EmailQueueService,
     private cacheInvalidationService: CacheInvalidationService,
+    private readonly pessimisticLockService: PessimisticLockService,
     ) {}
 
     private readonly module_name = "DEBIT ADVICE APPROVAL";
@@ -310,37 +312,33 @@ export class ApprovalStagesListService {
 
     createAuditTrail: boolean = true,
   ): Promise<ApprovalStagesList> {
-    const approval = await this.approvalStagesListRepository.findOne({
-      where: { id },
-    });
+    const saved = await this.pessimisticLockService.executeWithLock(
+      ApprovalStagesList,
+      id,
+      async (approval, queryRunner) => {
+        if (updateDto.series && updateDto.transaction_id) {
+          const exists = await queryRunner.manager.findOne(ApprovalStagesList, {
+            where: {
+              transaction_id: updateDto.transaction_id,
+              series: updateDto.series,
+              id: Not(id),
+            },
+          });
 
-    if (!approval) {
-      throw new NotFoundException("Approval stage not found");
-    }
+          if (exists) {
+            throw new BadRequestException(
+              `Series ${updateDto.series} already exists for this debit advice`,
+            );
+          }
+        }
 
-    if (updateDto.series && updateDto.transaction_id) {
-      const exists = await this.approvalStagesListRepository.findOne({
-        where: {
-          transaction_id: updateDto.transaction_id,
+        Object.assign(approval, updateDto, {
+          updated_by: userId,
+        });
 
-          series: updateDto.series,
-
-          id: Not(id),
-        },
-      });
-
-      if (exists) {
-        throw new BadRequestException(
-          `Series ${updateDto.series} already exists for this debit advice`,
-        );
-      }
-    }
-
-    Object.assign(approval, updateDto, {
-      updated_by: userId,
-    });
-
-    const saved = await this.approvalStagesListRepository.save(approval);
+        return approval;
+      },
+    );
 
     // ACTION LOG
     await this.actionLogsService.logAction({
@@ -409,13 +407,50 @@ export class ApprovalStagesListService {
 
     approval_remarks?: string,
   ): Promise<any> {
-    const approval = await this.approvalStagesListRepository.findOne({
-      where: { id },
-    });
+    const approval = await this.pessimisticLockService.executeWithLock(
+      ApprovalStagesList,
+      id,
+      async (approvalRecord, queryRunner) => {
+        if (status_id === 15) {
+          await queryRunner.manager
+            .createQueryBuilder()
+            .update(ApprovalStagesList)
+            .set({
+              status_id: 15,
+              approval_remarks: approval_remarks || null,
+              approval_date: new Date(),
+              updated_by: userId,
+            })
+            .where("transaction_id = :debitAdviceId", {
+              debitAdviceId: approvalRecord.transaction_id,
+            })
+            .andWhere("approval_cycle = :cycle", {
+              cycle: approvalRecord.approval_cycle,
+            })
+            .andWhere("status_id NOT IN (:...statuses)", {
+              statuses: [7, 15],
+            })
+            .execute();
 
-    if (!approval) {
-      throw new NotFoundException(`Approval stage with ID ${id} not found`);
-    }
+          approvalRecord.status_id = 15;
+          approvalRecord.approval_remarks = approval_remarks || null;
+          approvalRecord.approval_date = new Date();
+          approvalRecord.updated_by = userId;
+        } else {
+          approvalRecord.status_id = status_id;
+          approvalRecord.approval_remarks = approval_remarks || null;
+          approvalRecord.approval_date = new Date();
+          approvalRecord.updated_by = userId;
+        }
+
+        return approvalRecord;
+      },
+      {
+        expectedStatus: 3, // PENDING only!
+        statusErrorMessage:
+          "This approval stage has already been approved, rejected, or is no longer pending.",
+      },
+    );
 
     const moduleName = await this.getModuleName(approval.module);
 
@@ -424,35 +459,6 @@ export class ApprovalStagesListService {
     if (status_id === 7) newStatusName = "Approved";
     else if (status_id === 15) newStatusName = "Rejected";
     else if (status_id === 3) newStatusName = "Pending";
-
-    if (status_id === 15) {
-      await this.approvalStagesListRepository
-        .createQueryBuilder()
-        .update()
-        .set({
-          status_id: 15,
-          approval_remarks: approval_remarks || null,
-          approval_date: new Date(),
-          updated_by: userId,
-        })
-        .where("transaction_id = :debitAdviceId", {
-          debitAdviceId: approval.transaction_id,
-        })
-        .andWhere("approval_cycle = :cycle", {
-          cycle: approval.approval_cycle,
-        })
-        .andWhere("status_id NOT IN (:...statuses)", {
-          statuses: [7, 15],
-        })
-        .execute();
-    } else {
-      await this.approvalStagesListRepository.update(id, {
-        status_id,
-        approval_remarks: approval_remarks || null,
-        approval_date: new Date(),
-        updated_by: userId,
-      });
-    }
 
     // AUDIT TRAIL
     await this.auditTrailService.create(

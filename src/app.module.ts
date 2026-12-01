@@ -51,6 +51,8 @@ import { AuditFormsModule } from "./modules/audit-forms/audit-forms.module";
 import { AuditFormDetailsModule } from "./modules/audit-form-details/audit-form-details.module";
 import { SegmentsModule } from "./modules/segments/segments.module";
 import { PositionsModule } from "./modules/positions/positions.module";
+import { AccountGroupsModule } from "./modules/account-groups/account-groups.module";
+import { MainAccountGroupsModule } from "./modules/main-account-groups/main-account-groups.module";
 import { TransactionsModule } from "./modules/transactions/transactions.module";
 import { NotificationsModule } from "./modules/notifications/notifications.module";
 import { ReportsModule } from "./modules/reports/reports.module";
@@ -96,6 +98,10 @@ import { ThrottleTrackerService } from "./services/throttle-tracker.service";
 import { ThrottleTrackingService } from "./guards/throttle-tracking.guard";
 import { TransactionSequence } from "./entities/TransactionSequence";
 import { CacheInvalidationModule } from "./modules/cache/cache.module";
+import { PessimisticLockModule } from "./common/pessimistic-lock/pessimistic-lock.module";
+import { RedisLockModule } from "./common/redis-lock/redis-lock.module";
+import { ThrottlerStorageRedisModule } from "./common/throttler-storage/throttler-storage-redis.module";
+import { ThrottlerStorageRedisService } from "./common/throttler-storage/throttler-storage-redis.service";
 import { ProfitcenterModule } from "./modules/profitcenters/profitcenter.module";
 import { Profitcenter } from "./entities/Profitcenter";
 import { SupplierModule } from "./modules/suppliers/supplier.module";
@@ -139,20 +145,29 @@ import { SignatoryDetailModule } from "./modules/signatory-details/signatory-det
 @Module({
   imports: [
     EventEmitterModule.forRoot(),
-    ScheduleModule.forRoot(),
+    ...(process.env.ENABLE_ALL_CRONS === "false"
+      ? []
+      : [ScheduleModule.forRoot()]),
     // Configuration
     ConfigModule.forRoot({
       isGlobal: true,
       load: [configuration],
     }),
 
-    // Rate limiting
-    ThrottlerModule.forRoot([
-      {
-        ttl: 60000,
-        limit: 1500,
-      },
-    ]),
+    // Rate limiting (Synchronized across all PM2 instances via Redis)
+    ThrottlerModule.forRootAsync({
+      imports: [ThrottlerStorageRedisModule],
+      inject: [ThrottlerStorageRedisService],
+      useFactory: (storage: ThrottlerStorageRedisService) => ({
+        throttlers: [
+          {
+            ttl: 60000,
+            limit: 1500,
+          },
+        ],
+        storage,
+      }),
+    }),
 
     // Database
     DatabaseModule,
@@ -203,6 +218,8 @@ import { SignatoryDetailModule } from "./modules/signatory-details/signatory-det
     AuditFormDetailsModule,
     SegmentsModule,
     PositionsModule,
+    AccountGroupsModule,
+    MainAccountGroupsModule,
     TransactionsModule,
     NotificationsModule,
     ReportsModule,
@@ -234,6 +251,8 @@ import { SignatoryDetailModule } from "./modules/signatory-details/signatory-det
     BrandGroupModule,
     StaffWarehousesModule,
     CacheInvalidationModule,
+    PessimisticLockModule,
+    RedisLockModule,
     ProfitcenterModule,
     SupplierModule,
     DebitAdviceCategoryModule,

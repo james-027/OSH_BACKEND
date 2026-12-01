@@ -39,6 +39,7 @@ import { CommonUtilitiesService } from "../../../services/common-utilities.servi
 import { GlobalFileProcessingQueueService } from "../../../services/global-file-processing-queue.service";
 import { UploadProgressLoggerService } from "../../../services/upload-progress-logger.service";
 import { WarehouseRequirementsService } from "src/modules/warehouse-requirements/services/warehouse-requirements.service";
+import { PessimisticLockService } from "src/common/pessimistic-lock/pessimistic-lock.service";
 
 @Injectable()
 export class ReqTransactionHeadersService {
@@ -80,6 +81,7 @@ export class ReqTransactionHeadersService {
     private commonUtilitiesService: CommonUtilitiesService,
     private uploadProgressLogger: UploadProgressLoggerService,
     private warehouseRequirementsService: WarehouseRequirementsService,
+    private pessimisticLockService: PessimisticLockService,
   ) {}
 
   private getDataRepoRelations(): string[] {
@@ -499,40 +501,35 @@ export class ReqTransactionHeadersService {
     terminationReason?: string,
   ): Promise<any> {
     try {
-      const recordHdr = await this.reqTransactionHeadersRepository.findOne({
-        where: { id: transHdrId },
-        relations: [
-          "reqTransactionDetails",
-          "reqTransactionDues",
-          "reqTransactionDues.warehouseRequirementDue",
-          "requirement",
-          "reqTransactionDues.warehouseRequirementDue.warehouseRequirement",
-        ],
-      });
-
-      if (!recordHdr) {
-        throw new NotFoundException(
-          `Req transaction header ID ${transHdrId} not found`,
-        );
-      }
-
       const transStatusId = statusId;
 
-      //* 1. Update header status and cancellation reason
-      recordHdr.status_id = transStatusId;
-      recordHdr.updated_by = userId;
-      if (cancellationReason) {
-        recordHdr.cancellation_reason = cancellationReason;
-      }
-      if (terminationReason) {
-        recordHdr.termination_reason = terminationReason;
-      }
-      const savedHdr =
-        await this.reqTransactionHeadersRepository.save(recordHdr);
+      //* 1. Update header status and cancellation reason with pessimistic lock
+      const savedHdr = await this.pessimisticLockService.executeWithLock(
+        ReqTransactionHeader,
+        transHdrId,
+        async (recordHdr, queryRunner) => {
+          recordHdr.status_id = transStatusId;
+          recordHdr.updated_by = userId;
+          if (cancellationReason) {
+            recordHdr.cancellation_reason = cancellationReason;
+          }
+          if (terminationReason) {
+            recordHdr.termination_reason = terminationReason;
+          }
+          return queryRunner.manager.save(ReqTransactionHeader, recordHdr);
+        },
+        {
+          relations: [
+            "reqTransactionDetails",
+            "reqTransactionDues",
+            "reqTransactionDues.warehouseRequirementDue",
+            "requirement",
+            "reqTransactionDues.warehouseRequirementDue.warehouseRequirement",
+          ],
+        },
+      );
 
-      if (!savedHdr) {
-        throw new Error("Failed to update header");
-      }
+      const recordHdr = savedHdr;
 
       //* 2. Update all related transaction details
       if (
@@ -2186,6 +2183,11 @@ export class ReqTransactionHeadersService {
 
             return globalQueue.add(async () => {
               const fileProcessStartTime = Date.now();
+              const globalSlot =
+                await GlobalFileProcessingQueueService.acquireGlobalSlot(
+                  2,
+                  45000,
+                );
               GlobalFileProcessingQueueService.onFileProcessingStart(
                 uploadId,
                 fileIndex,
@@ -2360,6 +2362,10 @@ export class ReqTransactionHeadersService {
                     (fileError as Error).message || "Error processing file",
                   field: "file_processing",
                 });
+              } finally {
+                await GlobalFileProcessingQueueService.releaseGlobalSlot(
+                  globalSlot,
+                );
               }
             });
           });

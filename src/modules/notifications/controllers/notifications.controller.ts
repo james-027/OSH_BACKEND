@@ -43,11 +43,13 @@ export class NotificationsController {
   @RequirePermissions({ module: "NOTIFICATIONS", action: "DATA ACCESS" })
   getMyNotifications(@Req() req: any, @Query() query: NotificationQueryDto) {
     const userId = req.user?.id || 0;
+    const roleId = req.user?.role_id || null;
     const accessKeyId = req.user?.current_access_key || null;
     return this.notificationsService.getMyNotifications(
       userId,
       query,
       accessKeyId,
+      roleId,
     );
   }
 
@@ -61,12 +63,14 @@ export class NotificationsController {
     @Query("access_key_id") accessKeyIdQuery?: string,
   ) {
     const userId = req.user?.id || 0;
+    const roleId = req.user?.role_id || null;
     const accessKeyId = accessKeyIdQuery
       ? Number(accessKeyIdQuery)
       : req.user?.current_access_key || null;
     const count = await this.notificationsService.getUnreadCount(
       userId,
       accessKeyId,
+      roleId,
     );
     return { count };
   }
@@ -78,7 +82,8 @@ export class NotificationsController {
   @RequirePermissions({ module: "NOTIFICATIONS", action: "DATA ACCESS" })
   markAllAsRead(@Req() req: any) {
     const userId = req.user?.id || 0;
-    return this.notificationsService.markAllAsRead(userId);
+    const roleId = req.user?.role_id || null;
+    return this.notificationsService.markAllAsRead(userId, roleId);
   }
 
   /**
@@ -88,7 +93,8 @@ export class NotificationsController {
   @RequirePermissions({ module: "NOTIFICATIONS", action: "DATA ACCESS" })
   markAsRead(@Param("id", ParseIntPipe) id: number, @Req() req: any) {
     const userId = req.user?.id || 0;
-    return this.notificationsService.markAsRead(id, userId);
+    const roleId = req.user?.role_id || null;
+    return this.notificationsService.markAsRead(id, userId, roleId);
   }
 
   // =========================================================================

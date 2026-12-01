@@ -9,9 +9,16 @@ import {
 } from "typeorm";
 import { Notification } from "./Notification";
 import { User } from "./User";
+import { Role } from "./Role";
 
 @Entity("notification_recipients")
 @Index("idx_notif_recipients_user_unread", ["user_id", "is_read", "created_at"])
+@Index("idx_notif_recipients_user_role_unread", [
+  "user_id",
+  "role_id",
+  "is_read",
+  "created_at",
+])
 @Index("idx_notif_recipients_notif_user", ["notification_id", "user_id"])
 export class NotificationRecipient {
   @PrimaryGeneratedColumn()
@@ -32,6 +39,13 @@ export class NotificationRecipient {
   @ManyToOne(() => User, { eager: true })
   @JoinColumn({ name: "user_id" })
   user: User;
+
+  @Column({ type: "int", nullable: true })
+  role_id: number | null;
+
+  @ManyToOne(() => Role, { eager: false, nullable: true })
+  @JoinColumn({ name: "role_id" })
+  role: Role | null;
 
   @Column({ default: false })
   is_read: boolean;

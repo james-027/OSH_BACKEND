@@ -8,6 +8,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { Repository, DataSource, In, Not, EntityManager, Raw } from "typeorm";
 import { UsersService } from "../../users/services/users.service";
 import { UserAuditTrailCreateService } from "../../users/services/user-audit-trail-create.service";
+import { RedisLockService } from "src/common/redis-lock/redis-lock.service";
 
 import { ScheduleDetail } from "src/entities/ScheduleDetails";
 import { ScheduleHeader } from "src/entities/ScheduleHeader";
@@ -100,6 +101,7 @@ export class StaffSchedulingService {
     private readonly signatoryDetailService: SignatoryDetailService,
     private readonly dataSource: DataSource,
     private readonly httpService: HttpService,
+    private readonly redisLockService: RedisLockService,
   ) {}
 
   private readonly module_name = "STAFF SCHEDULING";
@@ -1601,16 +1603,19 @@ export class StaffSchedulingService {
         );
       }
 
+      // 1. Sort IDs to prevent database deadlocks during pessimistic locking
+      const sortedScheduleIds = [...new Set(scheduleIds)].sort((a, b) => a - b);
+
       const scheduleHeaders = await this.scheduleHeaderRepository.find({
         where: {
-          id: In(scheduleIds),
+          id: In(sortedScheduleIds),
         },
         relations: ["status", "createdBy", "updatedBy"],
       });
 
       const foundIds = scheduleHeaders.map((schedule) => schedule.id);
 
-      const missingIds = scheduleIds.filter(
+      const missingIds = sortedScheduleIds.filter(
         (scheduleId) => !foundIds.includes(scheduleId),
       );
 
@@ -1623,11 +1628,31 @@ export class StaffSchedulingService {
       const updatedScheduleHeaders =
         await this.scheduleHeaderRepository.manager.transaction(
           async (transactionalEntityManager) => {
+            // STEP 0: PESSIMISTIC LOCK ON HEADERS (Concurrency & Race Condition guard)
+            const lockedHeaders = await transactionalEntityManager.find(
+              ScheduleHeader,
+              {
+                where: { id: In(sortedScheduleIds) },
+                lock: { mode: "pessimistic_write" },
+              },
+            );
+
+            // Guard: check if any header was already posted
+            const alreadyPosted = lockedHeaders.filter(
+              (h) => h.status_id === STATUS_IDS.POSTED,
+            );
+            if (alreadyPosted.length > 0) {
+              const postedIds = alreadyPosted.map((h) => `#${h.id}`).join(", ");
+              throw new BadRequestException(
+                `Cannot post schedule. Schedule Header(s) [${postedIds}] are already posted.`,
+              );
+            }
+
             // Update Schedule Headers
             await transactionalEntityManager.update(
               ScheduleHeader,
               {
-                id: In(scheduleIds),
+                id: In(sortedScheduleIds),
               },
               {
                 status_id: STATUS_IDS.POSTED,
@@ -1641,7 +1666,7 @@ export class StaffSchedulingService {
             await transactionalEntityManager.update(
               ScheduleDetail,
               {
-                schedule_header_id: In(scheduleIds),
+                schedule_header_id: In(sortedScheduleIds),
               },
               {
                 attendance_status_id: STATUS_IDS.PENDING,
@@ -1886,16 +1911,19 @@ export class StaffSchedulingService {
         );
       }
 
+      // 1. Sort IDs to prevent database deadlocks during pessimistic locking
+      const sortedScheduleIds = [...new Set(scheduleIds)].sort((a, b) => a - b);
+
       const scheduleHeaders = await this.scheduleHeaderRepository.find({
         where: {
-          id: In(scheduleIds),
+          id: In(sortedScheduleIds),
         },
         relations: ["status", "createdBy", "updatedBy"],
       });
 
       const foundIds = scheduleHeaders.map((schedule) => schedule.id);
 
-      const missingIds = scheduleIds.filter(
+      const missingIds = sortedScheduleIds.filter(
         (scheduleId) => !foundIds.includes(scheduleId),
       );
 
@@ -1908,10 +1936,32 @@ export class StaffSchedulingService {
       const updatedScheduleHeaders =
         await this.scheduleHeaderRepository.manager.transaction(
           async (transactionalEntityManager) => {
+            // STEP 0: PESSIMISTIC LOCK ON HEADERS (Concurrency & Race Condition guard)
+            const lockedHeaders = await transactionalEntityManager.find(
+              ScheduleHeader,
+              {
+                where: { id: In(sortedScheduleIds) },
+                lock: { mode: "pessimistic_write" },
+              },
+            );
+
+            // Guard: check if any header was already cancelled
+            const alreadyCancelled = lockedHeaders.filter(
+              (h) => h.status_id === STATUS_IDS.CANCELLED,
+            );
+            if (alreadyCancelled.length > 0) {
+              const cancelledIds = alreadyCancelled
+                .map((h) => `#${h.id}`)
+                .join(", ");
+              throw new BadRequestException(
+                `Cannot cancel schedule. Schedule Header(s) [${cancelledIds}] are already cancelled.`,
+              );
+            }
+
             await transactionalEntityManager.update(
               ScheduleHeader,
               {
-                id: In(scheduleIds),
+                id: In(sortedScheduleIds),
               },
               {
                 status_id: STATUS_IDS.CANCELLED,
@@ -1926,7 +1976,7 @@ export class StaffSchedulingService {
               ScheduleHeader,
               {
                 where: {
-                  id: In(scheduleIds),
+                  id: In(sortedScheduleIds),
                 },
                 relations: ["status", "createdBy", "updatedBy"],
               },
@@ -2689,15 +2739,18 @@ export class StaffSchedulingService {
     scheduleDateStr: string,
     userId: number = 1,
   ): Promise<any> {
-    if (this.isDwsScheduleSyncRunning) {
+    const lockKey = `lock:dws_schedule_sync:${scheduleDateStr}`;
+    const acquired = await this.redisLockService.acquireLock(lockKey, 3600);
+
+    if (!acquired || this.isDwsScheduleSyncRunning) {
       logger.warn(
-        `[DWS SYNC] Previous synchronization is still running. Skipping execution. DATE=${scheduleDateStr}`,
+        `[DWS SYNC] Synchronization is already running on another instance or locally. Skipping execution. DATE=${scheduleDateStr}`,
       );
 
       return {
         schedule_date: scheduleDateStr,
         skipped: true,
-        reason: "Previous DWS synchronization is still running.",
+        reason: "Previous DWS synchronization is still running on another instance or locally.",
       };
     }
 
@@ -3123,6 +3176,9 @@ export class StaffSchedulingService {
       };
     } finally {
       this.isDwsScheduleSyncRunning = false;
+      await this.redisLockService.releaseLock(
+        `lock:dws_schedule_sync:${scheduleDateStr}`,
+      );
     }
   }
 
@@ -4238,7 +4294,7 @@ export class StaffSchedulingService {
         summary.tax += toNumber(detail.tax);
         summary.net_of_tax += toNumber(detail.net_of_tax);
         summary.cash_bond += toNumber(detail.cash_bond);
-        // summary.miscellaneous_income += toNumber(detail.miscellaneous_income);
+        summary.miscellaneous_income += toNumber(detail.miscellaneous_income);
         summary.total_billing += toNumber(detail.total_billing);
         summary.premium_night_cash_bond += toNumber(detail.prem_night_bond);
         summary.premium_night_vat += toNumber(detail.prem_night_vat);
@@ -4249,19 +4305,6 @@ export class StaffSchedulingService {
         );
         summary.premium_night_billing += toNumber(
           detail.prem_night_total_billing,
-        );
-      }
-
-      for (const summary of staffSummaryMap.values()) {
-        const cashBondEnabled = summary.cash_bond > 0;
-
-        const miscellaneousIncome = cashBondEnabled ? 75 : 0;
-
-        summary.miscellaneous_income = miscellaneousIncome;
-
-        // Deduct miscellaneous only once from regular total billing.
-        summary.total_billing = roundMoney(
-          summary.total_billing - miscellaneousIncome,
         );
       }
       /* * Build one row per staff. */

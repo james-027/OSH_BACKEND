@@ -12,7 +12,7 @@ export class WarehouseMasterDataScheduler {
   // Every 5 seconds (for testing) - "*/5 * * * * *"
 
   @ConditionalCron(
-    CronExpression.EVERY_10_MINUTES,
+    CronExpression.EVERY_5_MINUTES,
     "ENABLE_WAREHOUSE_MASTERDATA_CRON",
   )
   async handleCron() {
