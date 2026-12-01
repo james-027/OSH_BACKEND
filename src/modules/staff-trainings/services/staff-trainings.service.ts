@@ -20,7 +20,7 @@ import { Status } from "src/entities/Status";
 import { Training } from "src/entities/Training";
 import { CommonUtilitiesService } from "../../../services/common-utilities.service";
 import { ActionLogsService } from "src/modules/actions/services/action-logs.service";
-import { ACTION_IDS } from "src/constants/customConstants";
+import { ACTION_IDS,STATUS_IDS } from "src/constants/customConstants";
 @Injectable()
 export class StaffTrainingService {
   constructor(
@@ -343,13 +343,13 @@ export class StaffTrainingService {
   //     if (!createStaffTrainingDto.isDraft) {
   //       const trainings = createStaffTrainingDto.trainings ?? [];
 
-  //       const allPassed = trainings.every((t) => t.sub_status_id === 19);
+  //       const allPassed = trainings.every((t) => t.sub_status_id === STATUS_IDS.PASSED);
 
-  //       const failedTraining = trainings.find((t) => t.sub_status_id !== 19);
+  //       const failedTraining = trainings.find((t) => t.sub_status_id !== STATUS_IDS.PASSED);
 
   //       await this.staffRepository.update(staff.id, {
   //         // status_id: allPassed ? 1 : failedTraining?.sub_status_id,
-  //         assign_status_id: allPassed ? 19 : failedTraining?.sub_status_id,
+  //         assign_status_id: allPassed ? STATUS_IDS.PASSED : failedTraining?.sub_status_id,
   //         updated_by: userId,
   //       });
 
@@ -557,10 +557,10 @@ async create(
 
       if (!createStaffTrainingDto.isDraft) {
         const trainings = createStaffTrainingDto.trainings ?? [];
-        const allPassed = trainings.every((t) => t.sub_status_id === 19);
-        const failedTraining = trainings.find((t) => t.sub_status_id !== 19);
+        const allPassed = trainings.every((t) => t.sub_status_id === STATUS_IDS.PASSED);
+        const failedTraining = trainings.find((t) => t.sub_status_id !== STATUS_IDS.PASSED);
 
-        const newAssignStatusId = allPassed ? 19 : failedTraining?.sub_status_id;
+        const newAssignStatusId = allPassed ? STATUS_IDS.PASSED : failedTraining?.sub_status_id;
 
         await this.staffRepository.update(staff.id, {
           assign_status_id: newAssignStatusId,
@@ -894,7 +894,7 @@ async create(
           updated_by: userId,
         });
 
-        // if (item.sub_status_id === 19) {
+        // if (item.sub_status_id === STATUS_IDS.PASSED) {
         //   statusId = 13; // Assignment
         // } else {
         //   statusId = item.sub_status_id;

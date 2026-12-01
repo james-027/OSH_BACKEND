@@ -5,7 +5,14 @@ import {
   InternalServerErrorException,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository, In, QueryRunner } from "typeorm";
+import {
+  Repository,
+  In,
+  QueryRunner,
+  LessThanOrEqual,
+  MoreThanOrEqual,
+  Between,
+} from "typeorm";
 import { UsersService } from "../../users/services/users.service";
 import { UserAuditTrailCreateService } from "../../users/services/user-audit-trail-create.service";
 
@@ -464,7 +471,7 @@ export class StaffsService {
         vendor_id: createStaffDto.vendor_id,
         assign_status_id: requiresTraining
           ? STATUS_IDS.TRAINEE
-          : STATUS_IDS.PASSED,
+          : STATUS_IDS.NO_ASSIGNMENT,
         position_id: createStaffDto.position_id,
         is_institutional: createStaffDto.is_institutional,
         access_key_id: accessKeyId,
@@ -2540,7 +2547,7 @@ export class StaffsService {
             // Access keys without training are automatically PASSED.
             assign_status_id: requiresTraining
               ? STATUS_IDS.TRAINEE
-              : STATUS_IDS.PASSED,
+              : STATUS_IDS.NO_ASSIGNMENT,
 
             store_request: row["Store Request"],
             sss_number: SSS,
@@ -4652,4 +4659,85 @@ export class StaffsService {
       .toUpperCase()
       .replace(/\s+/g, "");
   };
+
+
+  async generateStaffReport(
+    accessKeyId?: number,
+    staffIds?: number[],
+    vendorIds?: number[],
+    locationIds?: number[],
+    statusIds?: number[],
+    userId?: number,
+    roleId?: number,
+  ): Promise<any[]> {
+    try {
+
+      const where: any = {
+      };
+
+      if (staffIds && staffIds.length > 0) {
+        where.id = In(staffIds);
+      }
+
+      // Filter by access key through ScheduleHeader
+      if (accessKeyId !== undefined) {
+          where.access_key_id = accessKeyId;
+      }
+
+      // Filter by vendor from ScheduleDetail
+      if (vendorIds && vendorIds.length > 0) {
+        where.vendor_id = In(vendorIds);
+      }
+
+      if (statusIds && statusIds.length > 0) {
+        where.assign_status_id = In(statusIds);
+      }
+
+      // Filter by location from ScheduleDetail
+      if (locationIds && locationIds.length > 0) {
+        where.location_id = In(locationIds);
+      }
+
+      // Apply user's allowed location permissions
+      if (userId && roleId) {
+        const allowedLocationIds =
+          await this.commonUtilitiesService.getUserAllowedLocationIds(
+            userId,
+            roleId,
+            accessKeyId,
+          );
+
+        if (where.location_id) {
+          // Intersect selected locations with allowed locations
+          const selectedLocationIds = locationIds || [];
+          const permittedLocationIds = selectedLocationIds.filter((id) =>
+            allowedLocationIds.includes(id),
+          );
+
+          where.location_id = In(permittedLocationIds);
+        } else {
+          where.location_id = In(allowedLocationIds);
+        }
+      }
+
+      const staffDetail = await this.staffsRepository.find({
+        where,
+        relations: [
+          "vendor",
+          "location",
+          "warehouse",
+          "status",
+          "position",
+          "createdBy",
+          "updatedBy",
+        ],
+      });
+
+      return this.responseMapperService.mapEntitiesToResponse(staffDetail);
+    } catch (error) {
+      console.error("Error generating staff report:", error);
+      throw new Error("Failed to generate staff report");
+    }
+  }
+
 }

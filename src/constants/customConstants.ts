@@ -57,6 +57,7 @@ export const STATUS_IDS = {
   CANCELLED_DECLINED: 11,
   TEMPORARY_CLOSED: 12,
   PASSED: 19,
+  NO_ASSIGNMENT: 13
 } as const;
 
 // ============= POS AVAILABIITY =============
