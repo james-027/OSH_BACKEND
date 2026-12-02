@@ -12,14 +12,14 @@ export class WarehouseMasterDataScheduler {
   // Every 5 seconds (for testing) - "*/5 * * * * *"
 
   @ConditionalCron(
-    CronExpression.EVERY_5_MINUTES,
+    CronExpression.EVERY_MINUTE,
     "ENABLE_WAREHOUSE_MASTERDATA_CRON",
   )
   async handleCron() {
     try {
       const result = await this.warehouseMasterDataService.syncWarehouses();
 
-      // console.log(result);
+      console.log(result);
     } catch (error) {
       logger.error(
         `Warehouse Master Data Scheduler failed: ${

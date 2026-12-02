@@ -31,7 +31,7 @@ export class WarehouseMasterDataService {
       };
 
       const response = await axios.post(
-        `${process.env.BOS_Server}/master/syncwarehousestoctgi-osh.php`,
+        `${process.env.BOS_Master_Server}/master/syncwarehousestoctgi-osh.php`,
         requestBody,
         {
           headers: {
@@ -117,18 +117,24 @@ export class WarehouseMasterDataService {
           continue;
         }
 
-        // Resolve location_id from u_region -> locationRepository.location_name
-        const rawRegion = item.u_region ? String(item.u_region).trim() : "";
-        const normalizedRegion = rawRegion.toUpperCase();
-        let locationId = locationMap.get(normalizedRegion);
+       // Resolve location_id from u_region -> locationRepository.location_name
+        const rawRegion =
+          item.u_region != null ? String(item.u_region).trim() : "";
+        const isEmptyRegion = !rawRegion || rawRegion.toUpperCase() === "NULL";
+        const normalizedRegion = isEmptyRegion
+          ? "NOT APPLICABLE"
+          : rawRegion.toUpperCase();
+
+        const locationId = locationMap.get(normalizedRegion);
 
         // If u_region is not in existing locationRepository.location_name:
         if (!locationId) {
-          this.logger.error(`Location not found for region: ${rawRegion}`);
+          this.logger.error(
+            `Location not found for region: ${normalizedRegion}`,
+          );
           skippedLocationCount++;
           continue;
         }
-
         // Add to Set immediately so duplicates inside the same API payload aren't added twice
         existingCodes.add(normalizedCode);
 
@@ -161,25 +167,27 @@ export class WarehouseMasterDataService {
         });
       }
 
-      // 5. Bulk insert new warehouses
+   // 5. Bulk insert new warehouses
+      let totalInserted = 0;
       if (warehousesToInsert.length > 0) {
-        await this.warehouseRepository
+        const insertResult = await this.warehouseRepository
           .createQueryBuilder()
           .insert()
           .into(Warehouse)
           .values(warehousesToInsert)
-          .orIgnore()
+          .updateEntity(false)
           .execute();
-      }
 
+        totalInserted = insertResult.raw?.affectedRows ?? 0;
+      }
       return {
         message: "Warehouse sync completed successfully.",
         totalFetched: apiWarehouses.length,
-        totalInserted: warehousesToInsert.length,
+        totalQueued: warehousesToInsert.length,
+        totalInserted: totalInserted,
         skippedExisting: skippedExistingCount,
         skippedInvalidGroup: skippedInvalidGroupCount,
         skippedLocationCount: skippedLocationCount,
-        // warehouses: apiWarehouses, // Returns the extracted warehouses array
       };
     } catch (error) {
       this.logger.error("Error syncing warehouse data:", error);
