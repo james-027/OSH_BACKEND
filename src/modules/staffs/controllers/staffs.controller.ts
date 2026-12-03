@@ -329,7 +329,8 @@ export class StaffsController {
     @Request() req,
   ) {
     const userId = req.user.id;
-    return this.staffsService.approvalStaff(approvalStaffDto, userId);
+    const accessKeyId = req?.user?.current_access_key;
+    return this.staffsService.approvalStaff(approvalStaffDto, userId,accessKeyId);
   }
 
   
@@ -359,6 +360,49 @@ export class StaffsController {
         filter.vendor_ids,
         filter.location_ids,
         filter.status_ids,
+        userId,
+        roleId,
+      );
+    }
+
+    @Post("staff-code-report")
+    @RequirePermissions({ module: "STAFF REPORT", action: "VIEW" })
+    async getStaffCodeReport(
+      @Body() filter: StaffReportFilter,
+      @Request() req?: any,
+    ): Promise<any[]> {
+      const accessKeyId = req?.user?.current_access_key;
+      const userId = req.user?.id;
+      const roleId = req.user?.role_id;
+  
+      return this.staffsService.generateStaffCodeReport(
+        accessKeyId,
+        filter.staff_ids,
+        filter.vendor_ids,
+        filter.location_ids,
+        filter.status_ids,
+        userId,
+        roleId,
+      );
+    }
+
+    @Post("staff-history-report")
+    @RequirePermissions({ module: "STAFF REPORT", action: "VIEW" })
+    async getStaffHistoryReport(
+      @Body() filter: StaffReportFilter,
+      @Request() req?: any,
+    ): Promise<any[]> {
+      const accessKeyId = req?.user?.current_access_key;
+      const userId = req.user?.id;
+      const roleId = req.user?.role_id;
+  
+      return this.staffsService.generateStaffHistoryReport(
+        accessKeyId,
+        filter.staff_ids,
+        filter.vendor_ids,
+        filter.location_ids,
+        filter.status_ids,
+        filter.movement_type_ids,
         userId,
         roleId,
       );

@@ -50,6 +50,7 @@ import {
   ACTION_IDS,
   TOGGLE_NAMES,
   ACCESS_PROCESS,
+  STAFF_REPORT_MOVEMENT_TYPE,
 } from "src/constants/customConstants";
 import { StaffWarehouse } from "src/entities/StaffWarehouse";
 import { StaffTraining } from "src/entities/StaffTrainings";
@@ -1298,6 +1299,9 @@ export class StaffsService {
 
           await queryRunner.manager.update(Staff, updatedStaff.id, {
             staff_code: generatedStaffCode,
+            assign_status_id: isLocationChanged
+              ? STATUS_IDS.NO_ASSIGNMENT
+              : updatedStaff.assign_status_id,
           });
 
           updatedStaff.staff_code = generatedStaffCode;
@@ -1392,7 +1396,9 @@ export class StaffsService {
             middle_name: updatedStaff.middle_name,
             location_id: transfer.new_location_id,
             vendor_id: transfer.new_vendor_id,
-            assign_status_id: updatedStaff.assign_status_id,
+            assign_status_id: isLocationChanged
+              ? STATUS_IDS.NO_ASSIGNMENT
+              : updatedStaff.assign_status_id,
             position_id: updatedStaff.position_id,
             is_institutional: updatedStaff.is_institutional,
             access_key_id: updatedStaff.access_key_id,
@@ -1414,6 +1420,9 @@ export class StaffsService {
             contact_number: updatedStaff.contact_number,
             status_id: updatedStaff.status_id,
             effectivity_date: updatedStaff.effectivity_date,
+            old_dws_id: updatedStaff.old_dws_id,
+            old_dws_code: updatedStaff.old_dws_code,
+            warehouse_id: isLocationChanged ? null : updatedStaff.warehouse_id,
             created_by: transfer.created_by,
             updated_by: transfer.created_by,
           });
@@ -3842,8 +3851,8 @@ export class StaffsService {
 
       const newVendorId = updateStaffTransferDto.vendor_id;
       const newLocationId = updateStaffTransferDto.location_id;
-      const newSalaryRate = updateStaffTransferDto.salary_rate;
-      const newAllowance = updateStaffTransferDto.allowance;
+      const newSalaryRate = updateStaffTransferDto.salary_rate ?? 0;
+      const newAllowance = updateStaffTransferDto.allowance ?? 0;
       const transferRemarks = updateStaffTransferDto.remarks;
 
       const isVendorChanged = staff.vendor_id !== newVendorId;
@@ -4294,12 +4303,16 @@ export class StaffsService {
   async approvalStaff(
     approvalStaffDto: ApprovalStaffDto,
     userId: number,
+    accessKeyId: number,
   ): Promise<any[]> {
     try {
       const { staff_ids } = approvalStaffDto;
 
       const results: any[] = [];
 
+      const requiresTraining = ACCESS_PROCESS.STAFF_TRAINING.includes(
+        Number(accessKeyId),
+      );
       for (const id of staff_ids) {
         const staff = await this.staffsRepository.findOne({
           where: { id },
@@ -4323,7 +4336,9 @@ export class StaffsService {
 
         await this.staffsRepository.update(id, {
           approval_status_id: newStatusId,
-          assign_status_id: STATUS_IDS.TRAINEE,
+          assign_status_id: requiresTraining
+            ? STATUS_IDS.TRAINEE
+            : STATUS_IDS.NO_ASSIGNMENT,
         });
 
         const latestStaffTransfer = await this.staffTransfersRepository.findOne(
@@ -4660,7 +4675,6 @@ export class StaffsService {
       .replace(/\s+/g, "");
   };
 
-
   async generateStaffReport(
     accessKeyId?: number,
     staffIds?: number[],
@@ -4671,9 +4685,7 @@ export class StaffsService {
     roleId?: number,
   ): Promise<any[]> {
     try {
-
-      const where: any = {
-      };
+      const where: any = {};
 
       if (staffIds && staffIds.length > 0) {
         where.id = In(staffIds);
@@ -4681,7 +4693,7 @@ export class StaffsService {
 
       // Filter by access key through ScheduleHeader
       if (accessKeyId !== undefined) {
-          where.access_key_id = accessKeyId;
+        where.access_key_id = accessKeyId;
       }
 
       // Filter by vendor from ScheduleDetail
@@ -4740,4 +4752,488 @@ export class StaffsService {
     }
   }
 
+  async generateStaffCodeReport(
+    accessKeyId?: number,
+    staffIds?: number[],
+    vendorIds?: number[],
+    locationIds?: number[],
+    statusIds?: number[],
+    userId?: number,
+    roleId?: number,
+  ): Promise<any[]> {
+    try {
+      const where: any = {};
+
+      if (staffIds && staffIds.length > 0) {
+        where.staff_id = In(staffIds);
+      }
+
+      if (accessKeyId !== undefined) {
+        where.access_key_id = accessKeyId;
+      }
+
+      if (vendorIds && vendorIds.length > 0) {
+        where.vendor_id = In(vendorIds);
+      }
+
+      if (locationIds && locationIds.length > 0) {
+        where.location_id = In(locationIds);
+      }
+
+      // Apply user's allowed location permissions
+      if (userId && roleId) {
+        const allowedLocationIds =
+          await this.commonUtilitiesService.getUserAllowedLocationIds(
+            userId,
+            roleId,
+            accessKeyId,
+          );
+
+        if (where.location_id) {
+          const selectedLocationIds = locationIds || [];
+
+          const permittedLocationIds = selectedLocationIds.filter((id) =>
+            allowedLocationIds.includes(id),
+          );
+
+          where.location_id = In(permittedLocationIds);
+        } else {
+          where.location_id = In(allowedLocationIds);
+        }
+      }
+
+      // Retrieve history without status filtering
+      const staffDetail = await this.staffHistoriesRepository.find({
+        where,
+        relations: [
+          "vendor",
+          "location",
+          "warehouse",
+          "status",
+          "position",
+          "createdBy",
+          "updatedBy",
+        ],
+        order: {
+          created_at: "DESC",
+          id: "DESC",
+        },
+      });
+
+      // Group by staff_code and prioritize INACTIVE
+      const staffCodeMap = new Map<string, any>();
+
+      for (const staff of staffDetail) {
+        const staffCode = staff.staff_code?.trim();
+
+        if (!staffCode) {
+          continue;
+        }
+
+        const existing = staffCodeMap.get(staffCode);
+
+        if (!existing) {
+          staffCodeMap.set(staffCode, staff);
+          continue;
+        }
+
+        // INACTIVE takes priority over ACTIVE
+        if (
+          staff.status_id === STATUS_IDS.INACTIVE &&
+          existing.status_id !== STATUS_IDS.INACTIVE
+        ) {
+          staffCodeMap.set(staffCode, staff);
+        }
+      }
+
+      // Get final staff records
+      let uniqueStaffDetail = Array.from(staffCodeMap.values());
+
+      // Apply status filter AFTER prioritization
+      if (statusIds && statusIds.length > 0) {
+        uniqueStaffDetail = uniqueStaffDetail.filter((staff) =>
+          statusIds.includes(staff.status_id),
+        );
+      }
+
+      return this.responseMapperService.mapEntitiesToResponse(
+        uniqueStaffDetail,
+      );
+    } catch (error) {
+      console.error("Error generating staff report:", error);
+      throw new Error("Failed to generate staff report");
+    }
+  }
+
+  async generateStaffHistoryReport(
+    accessKeyId?: number,
+    staffIds?: number[],
+    vendorIds?: number[],
+    locationIds?: number[],
+    statusIds?: number[],
+    movementTypeIds?: number,
+    userId?: number,
+    roleId?: number,
+  ): Promise<any[]> {
+    try {
+      const where: any = {};
+
+      if (staffIds && staffIds.length > 0) {
+        where.staff_id = In(staffIds);
+      }
+
+      if (accessKeyId !== undefined) {
+        where.access_key_id = accessKeyId;
+      }
+
+      if (vendorIds && vendorIds.length > 0) {
+        where.vendor_id = In(vendorIds);
+      }
+
+      if (locationIds && locationIds.length > 0) {
+        where.location_id = In(locationIds);
+      }
+
+      // Apply user's allowed location permissions
+      if (userId && roleId) {
+        const allowedLocationIds =
+          await this.commonUtilitiesService.getUserAllowedLocationIds(
+            userId,
+            roleId,
+            accessKeyId,
+          );
+
+        if (where.location_id) {
+          const selectedLocationIds = locationIds || [];
+
+          const permittedLocationIds = selectedLocationIds.filter((id) =>
+            allowedLocationIds.includes(id),
+          );
+
+          where.location_id = In(permittedLocationIds);
+        } else {
+          where.location_id = In(allowedLocationIds);
+        }
+      }
+
+      // Retrieve staff history
+      const staffDetail = await this.staffHistoriesRepository.find({
+        where,
+        relations: [
+          "vendor",
+          "location",
+          "warehouse",
+          "status",
+          "position",
+          "createdBy",
+          "updatedBy",
+          "assignmentStatus",
+        ],
+        order: {
+          created_at: "DESC",
+          id: "DESC",
+        },
+      });
+
+      const selectedMovementType =
+        movementTypeIds !== undefined && movementTypeIds !== null
+          ? Number(movementTypeIds)
+          : undefined;
+
+      let uniqueStaffDetail: any[] = [];
+
+      // ==========================================
+      // GROUP HISTORY BY STAFF ID
+      // ==========================================
+      const staffMap = new Map<number, any[]>();
+
+      for (const staff of staffDetail) {
+        if (!staffMap.has(staff.staff_id)) {
+          staffMap.set(staff.staff_id, []);
+        }
+
+        staffMap.get(staff.staff_id)!.push(staff);
+      }
+
+      // ==========================================
+      // CHECK IF MOVEMENT TYPE IS SELECTED
+      // ==========================================
+      const hasMovementType = selectedMovementType !== undefined;
+
+      if (hasMovementType) {
+        const movementResultMap = new Map<number, any>();
+
+        // ==========================================
+        // MOVEMENT TYPE 1: STAFF CODE MOVEMENT
+        // ==========================================
+        if (
+          selectedMovementType ===
+          STAFF_REPORT_MOVEMENT_TYPE.STAFFF_CODE_MOVEMENT
+        ) {
+          const latestHistoryMap = new Map<string, any>();
+          const movementCodeSet = new Set<string>();
+
+          for (const [staffId, histories] of staffMap.entries()) {
+            histories.sort((a, b) => {
+              const dateA = new Date(a.created_at).getTime();
+              const dateB = new Date(b.created_at).getTime();
+
+              return dateB - dateA || Number(b.id) - Number(a.id);
+            });
+
+            // Get latest history per staff code
+            for (const staff of histories) {
+              const staffCode = staff.staff_code?.trim();
+
+              if (!staffCode) {
+                continue;
+              }
+
+              const key = `${staffId}-${staffCode}`;
+
+              if (!latestHistoryMap.has(key)) {
+                latestHistoryMap.set(key, staff);
+              }
+            }
+
+            // Detect staff code changes
+            for (let i = 0; i < histories.length - 1; i++) {
+              const current = histories[i];
+              const previous = histories[i + 1];
+
+              const currentCode = current.staff_code?.trim();
+              const previousCode = previous.staff_code?.trim();
+
+              if (currentCode && previousCode && currentCode !== previousCode) {
+                movementCodeSet.add(`${staffId}-${currentCode}`);
+                movementCodeSet.add(`${staffId}-${previousCode}`);
+              }
+            }
+          }
+
+          const movementRecords = Array.from(movementCodeSet)
+            .map((key) => latestHistoryMap.get(key))
+            .filter((staff) => staff !== undefined);
+
+          for (const staff of movementRecords) {
+            movementResultMap.set(staff.id, staff);
+          }
+        }
+
+        // ==========================================
+        // MOVEMENT TYPE 2: STAFF STATUS MOVEMENT
+        // ==========================================
+        if (
+          selectedMovementType ===
+          STAFF_REPORT_MOVEMENT_TYPE.STAFF_STATUS_MOVEMENT
+        ) {
+          const latestHistoryMap = new Map<string, any>();
+          const movementStatusSet = new Set<string>();
+
+          for (const [staffId, histories] of staffMap.entries()) {
+            histories.sort((a, b) => {
+              const dateA = new Date(a.created_at).getTime();
+              const dateB = new Date(b.created_at).getTime();
+
+              return dateB - dateA || Number(b.id) - Number(a.id);
+            });
+
+            // Get latest record per staff code and assignment status
+            for (const staff of histories) {
+              const staffCode = staff.staff_code?.trim();
+              const assignStatusId = staff.assign_status_id;
+
+              if (
+                !staffCode ||
+                assignStatusId === null ||
+                assignStatusId === undefined
+              ) {
+                continue;
+              }
+
+              const key = `${staffId}-${staffCode}-${assignStatusId}`;
+
+              if (!latestHistoryMap.has(key)) {
+                latestHistoryMap.set(key, staff);
+              }
+            }
+
+            // Detect assignment status changes
+            for (let i = 0; i < histories.length - 1; i++) {
+              const current = histories[i];
+              const previous = histories[i + 1];
+
+              const currentAssignStatus = current.assign_status_id;
+              const previousAssignStatus = previous.assign_status_id;
+
+              if (
+                currentAssignStatus !== null &&
+                currentAssignStatus !== undefined &&
+                previousAssignStatus !== null &&
+                previousAssignStatus !== undefined &&
+                Number(currentAssignStatus) !== Number(previousAssignStatus)
+              ) {
+                movementStatusSet.add(`${staffId}-${currentAssignStatus}`);
+
+                movementStatusSet.add(`${staffId}-${previousAssignStatus}`);
+              }
+            }
+          }
+
+          const movementRecords = Array.from(latestHistoryMap.entries())
+            .filter(([key, staff]) => {
+              const assignStatusKey = `${staff.staff_id}-${staff.assign_status_id}`;
+
+              return movementStatusSet.has(assignStatusKey);
+            })
+            .map(([key, staff]) => staff);
+
+          for (const staff of movementRecords) {
+            movementResultMap.set(staff.id, staff);
+          }
+        }
+
+        // ==========================================
+        // MOVEMENT TYPE 3: STORE MOVEMENT
+        // ==========================================
+        if (
+          selectedMovementType === STAFF_REPORT_MOVEMENT_TYPE.STORE_MOVEMENT
+        ) {
+          const latestHistoryMap = new Map<string, any>();
+          const movementWarehouseSet = new Set<string>();
+
+          for (const [staffId, histories] of staffMap.entries()) {
+            histories.sort((a, b) => {
+              const dateA = new Date(a.created_at).getTime();
+              const dateB = new Date(b.created_at).getTime();
+
+              return dateB - dateA || Number(b.id) - Number(a.id);
+            });
+
+            // Get latest record per staff code and warehouse
+            for (const staff of histories) {
+              const staffCode = staff.staff_code?.trim();
+
+              if (!staffCode) {
+                continue;
+              }
+
+              const warehouseId =
+                staff.warehouse_id === null || staff.warehouse_id === undefined
+                  ? "NULL"
+                  : String(staff.warehouse_id);
+
+              const key = `${staffId}-${staffCode}-${warehouseId}`;
+
+              if (!latestHistoryMap.has(key)) {
+                latestHistoryMap.set(key, staff);
+              }
+            }
+
+            // Detect warehouse changes
+            for (let i = 0; i < histories.length - 1; i++) {
+              const current = histories[i];
+              const previous = histories[i + 1];
+
+              const currentWarehouse =
+                current.warehouse_id === null ||
+                current.warehouse_id === undefined
+                  ? "NULL"
+                  : String(current.warehouse_id);
+
+              const previousWarehouse =
+                previous.warehouse_id === null ||
+                previous.warehouse_id === undefined
+                  ? "NULL"
+                  : String(previous.warehouse_id);
+
+              if (currentWarehouse !== previousWarehouse) {
+                movementWarehouseSet.add(`${staffId}-${currentWarehouse}`);
+
+                movementWarehouseSet.add(`${staffId}-${previousWarehouse}`);
+              }
+            }
+          }
+
+          const movementRecords = Array.from(latestHistoryMap.entries())
+            .filter(([key, staff]) => {
+              const warehouseId =
+                staff.warehouse_id === null || staff.warehouse_id === undefined
+                  ? "NULL"
+                  : String(staff.warehouse_id);
+
+              return movementWarehouseSet.has(
+                `${staff.staff_id}-${warehouseId}`,
+              );
+            })
+            .map(([key, staff]) => staff);
+
+          for (const staff of movementRecords) {
+            movementResultMap.set(staff.id, staff);
+          }
+        }
+
+        // Combine movement results and remove duplicate history IDs
+        uniqueStaffDetail = Array.from(movementResultMap.values());
+      } else {
+        // ==========================================
+        // DEFAULT: EXISTING STAFF HISTORY BEHAVIOR
+        // ==========================================
+        const staffCodeMap = new Map<string, any>();
+
+        for (const staff of staffDetail) {
+          const staffCode = staff.staff_code?.trim();
+
+          if (!staffCode) {
+            continue;
+          }
+
+          const existing = staffCodeMap.get(staffCode);
+
+          if (!existing) {
+            staffCodeMap.set(staffCode, staff);
+            continue;
+          }
+
+          // INACTIVE takes priority over ACTIVE
+          if (
+            staff.status_id === STATUS_IDS.INACTIVE &&
+            existing.status_id !== STATUS_IDS.INACTIVE
+          ) {
+            staffCodeMap.set(staffCode, staff);
+          }
+        }
+
+        uniqueStaffDetail = Array.from(staffCodeMap.values());
+      }
+
+      // ==========================================
+      // SORT FINAL RESULT
+      // ==========================================
+      uniqueStaffDetail.sort((a, b) => {
+        const dateA = new Date(a.created_at).getTime();
+        const dateB = new Date(b.created_at).getTime();
+
+        return dateB - dateA || Number(b.id) - Number(a.id);
+      });
+
+      // ==========================================
+      // APPLY STAFF STATUS FILTER
+      // ==========================================
+      if (statusIds && statusIds.length > 0) {
+        uniqueStaffDetail = uniqueStaffDetail.filter((staff) =>
+          statusIds.includes(staff.status_id),
+        );
+      }
+
+      // Return mapped response
+      return this.responseMapperService.mapEntitiesToResponse(
+        uniqueStaffDetail,
+      );
+    } catch (error) {
+      console.error("Error generating staff report:", error);
+      throw new Error("Failed to generate staff report");
+    }
+  }
 }
+  

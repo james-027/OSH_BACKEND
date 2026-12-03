@@ -33,8 +33,15 @@ export class StaffReportFilter{
   location_ids?: number[];
 
   @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  movement_type_ids?: number;
+
+
+  @IsOptional()
   @IsArray()
   @IsInt({ each: true })
   @Type(() => Number)
   status_ids?: number[];
 }
+
